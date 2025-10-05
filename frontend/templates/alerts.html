@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Recent Alerts</title>
+</head>
+<body>
+    <h1>Recent Alerts</h1>
+    <ul id="alerts"></ul>
+
+    <script>
+        async function fetchAlerts() {
+            const res = await fetch("/alerts");
+            const alerts = await res.json();
+            const ul = document.getElementById("alerts");
+            ul.innerHTML = "";
+            alerts.forEach(a => {
+                const li = document.createElement("li");
+                li.textContent = `${a.timestamp || ''} - ${a.msg}`;
+                ul.appendChild(li);
+            });
+        }
+
+        setInterval(fetchAlerts, 2000); // refresh every 2 seconds
+        fetchAlerts();
+    </script>
+</body>
+</html>

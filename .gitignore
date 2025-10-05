@@ -1,8 +1,12 @@
-.venv/
-.idea/
-.vscode/
+# .gitignore örneği
 __pycache__/
-
 *.pyc
 *.pyo
 *.pyd
+.env
+venv/
+frontend/static/libs/
+frontend/static/fonts/
+backend/core/models/
+backend/monitors/__pycache__/
+
