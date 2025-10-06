@@ -9,4 +9,6 @@ frontend/static/libs/
 frontend/static/fonts/
 backend/core/models/
 backend/monitors/__pycache__/
+logs/
+*.log
 

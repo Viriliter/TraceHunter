@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+import sys
+import os
+import threading
+import inspect
+from datetime import datetime
+from typing import List, Optional
+
+from .log_level import LogLevel
+from .log_record import LogRecord
+from .handlers import LogHandler, ConsoleHandler, FileHandler
+
+class LogManager:
+    _instance: Optional['LogManager'] = None
+    _lock = threading.RLock()
+
+    def __init__(self, level: LogLevel = LogLevel.INFO) -> None:
+        self._level: LogLevel = level
+        self._handlers: List[LogHandler] = [ConsoleHandler()]
+        self._hlock = threading.RLock()
+
+    @classmethod
+    def get(cls) -> 'LogManager':
+        if cls._instance is None:
+            with cls._lock:
+                if cls._instance is None:
+                    cls._instance = LogManager()
+        return cls._instance
+
+    def set_level(self, level: LogLevel) -> None:
+        self._level = level
+
+    def add_handler(self, handler: LogHandler) -> None:
+        with self._hlock:
+            self._handlers.append(handler)
+
+    def clear_handlers(self) -> None:
+        with self._hlock:
+            self._handlers.clear()
+
+    def _log(
+        self,
+        level: LogLevel,
+        message: str,
+        *,
+        source: Optional[str] = None,
+        file: Optional[str] = None,
+        line: Optional[int] = None,
+    ) -> None:
+        if level.value < self._level.value:
+            return
+
+        # Auto-detect source/file/line if not provided
+        if source is None or file is None or line is None:
+            frame = inspect.currentframe()
+            if frame is not None:
+                # Go back two frames: log() caller
+                caller = frame.f_back.f_back if frame.f_back and frame.f_back.f_back else frame
+                if source is None:
+                    src_mod = inspect.getmodule(caller)
+                    source = src_mod.__name__ if src_mod else "unknown"
+                if file is None:
+                    file = os.path.basename(caller.f_code.co_filename)
+                if line is None:
+                    line = caller.f_lineno
+
+        thread_id = threading.get_ident()
+
+        record = LogRecord(
+            timestamp=datetime.now(),
+            level=level,
+            source=source or "unknown",
+            message=str(message),
+            file=file,
+            line=line,
+            thread_id=thread_id
+        )
+
+        with self._hlock:
+            for h in list(self._handlers):
+                try:
+                    h.emit(record)
+                except Exception as e:
+                    # Never crash app due to logging
+                    sys.stderr.write(f"Logging handler error: {e}\n")
+
+    def debug(self, msg: str, **kw) -> None:
+        self._log(LogLevel.DEBUG, msg, **kw)
+
+    def info(self, msg: str, **kw) -> None:
+        self._log(LogLevel.INFO, msg, **kw)
+
+    def warning(self, msg: str, **kw) -> None:
+        self._log(LogLevel.WARNING, msg, **kw)
+
+    def error(self, msg: str, **kw) -> None:
+        self._log(LogLevel.ERROR, msg, **kw)
+
+    def critical(self, msg: str, **kw) -> None:
+        self._log(LogLevel.CRITICAL, msg, **kw)

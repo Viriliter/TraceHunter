@@ -2,6 +2,7 @@ import asyncio
 import redis.asyncio as redis
 import json
 
+from backend import LogManager
 from backend.core.channel import Channel
 from backend.core.event import Event, EventType
 from backend.core.messages import MessageType
@@ -32,7 +33,7 @@ class MessageBroker:
                 event_data = json.dumps(str(event))
             await redis_client.publish(str(channel), event_data)
         except Exception as e:
-            print(f"[MessageBroker] Error publishing to {channel}: {e}")
+            LogManager.get().error(f"Error publishing to {channel}: {e}", source="MessageBroker")
 
     async def subscribe(self, channel: Channel):
         redis_client = await self._get_redis()

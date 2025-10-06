@@ -1,5 +1,6 @@
 import asyncio
 
+from backend import LogManager
 from backend.core.channel import Channel
 from backend.core.event import Event, EventType
 from backend.core.message_broker import MessageBroker
@@ -11,9 +12,10 @@ class DecisionEngine:
         self.broker = broker
 
     async def run(self):
-        print("[DecisionEngine] Listening monitor events...")
+        LogManager.get().info("Listening monitor events...", source="DecisionEngine")
+
         async for event in self.broker.subscribe(Channel.MONITOR):
-            print(f"[DecisionEngine] Received monitor event: {event}")
+            LogManager.get().info(f"Received monitor event: {event}", source="DecisionEngine")
 
             if isinstance(event, Event) and event.get_type() == EventType.ALERT:
                 if event.get_message() == MessageType.SUSPICIOUS_FILE_ENCRYPTION:

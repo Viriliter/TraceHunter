@@ -2,6 +2,7 @@ import asyncio
 import random
 import math
 
+from backend import LogManager
 from backend.core.channel import Channel
 from backend.core.event import Event, EventType
 from backend.core.messages import MessageType
@@ -29,7 +30,7 @@ async def start_entropy_monitor(broker: MessageBroker):
     In a real implementation, read file samples and compute entropy.
     Here we simulate by generating random buffers and flagging high entropy.
     """
-    print("[EntropyMonitor] Started.")
+    LogManager.get().info("Started", source="EntropyMonitor")
     while True:
         # Simulate a random buffer; high entropy ~ random bytes
         size = random.randint(256, 4096)

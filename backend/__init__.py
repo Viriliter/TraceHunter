@@ -1,10 +1,11 @@
 import asyncio
-from asyncio import AbstractEventLoop
 from concurrent.futures import ThreadPoolExecutor
 import signal
 
 from flask import Flask
 from flask_socketio import SocketIO
+
+from backend.utils.logging import LogManager, ConsoleHandler, FileHandler, LogLevel
 
 from backend.core.message_broker import MessageBroker
 from backend.analysis.engine import DecisionEngine
@@ -15,6 +16,11 @@ from backend.monitors.entropy_monitor import start_entropy_monitor
 
 from backend.app.routes import register_routes
 from backend.executor.executor import run_executor
+
+# Configure logging
+_logger = LogManager.get()
+_logger.clear_handlers()
+_logger.add_handler(ConsoleHandler())
 
 BROKER = MessageBroker(host="localhost", port=6379)
 
@@ -41,10 +47,10 @@ def run_async_tasks(tasks: list[asyncio.Task]):
     # Add monitor tasks
     tasks.append(loop.create_task(start_file_monitor(BROKER)))
     tasks.append(loop.create_task(start_io_monitor(BROKER)))
-    #tasks.append(loop.create_task(start_entropy_monitor(broker)))
-    #tasks.append(loop.create_task(start_registry_monitor(broker)))
+    # tasks.append(loop.create_task(start_entropy_monitor(BROKER)))
+    # tasks.append(loop.create_task(start_registry_monitor(BROKER)))
 
-    print("[INIT] Background services started.")
+    LogManager.get().info("Background services started.", source="INIT")
     loop.run_forever()
 
 def create_app():
@@ -58,27 +64,38 @@ def create_app():
 
     socketio = SocketIO(app, cors_allowed_origins="*")
 
-    # Import routes (after app creation)
+    # Import routes
     register_routes(app, BROKER)
 
     def shutdown():
-        print("Background services are shutting down...")
+        LogManager.get().info("Background services are shutting down...", source="INIT")
         loop = None
-        for task in TASKS:
-            task.cancel()
-            loop = task.get_loop() if loop is None else None
+        # Cancel all tasks and capture the loop from the first task
+        for task in list(TASKS):
+            if loop is None:
+                try:
+                    loop = task.get_loop()
+                except Exception:
+                    loop = None
+            try:
+                task.cancel()
+            except Exception:
+                pass
+        if loop is not None:
+            # Thread-safe stop
+            loop.call_soon_threadsafe(loop.stop)
 
-        loop.stop()
-
+    # Register signal handler only in main thread
     signal.signal(signal.SIGINT, lambda s, f: shutdown())
 
-    # Submit async event loop to executor (runs in background)
+    # Submit async event loop to executor
     EXECUTOR.submit(run_async_tasks, TASKS)
 
-    print("[INIT] Flask app initialized and services executor running.")
+    LogManager.get().info("Flask app initialized and services executor running.", source="INIT")
     return app
 
 if __name__ == '__main__':
     app = create_app()
-    print("[SYSTEM] Launching Flask server at http://127.0.0.1:5000 ...")
+    LogManager.get().info("Launching Flask server at http://127.0.0.1:5000 ...", source="SYSTEM")
+
     app.run(host="0.0.0.0", port=5000, debug=True, use_reloader=False)

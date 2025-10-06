@@ -1,6 +1,7 @@
 import asyncio
 import random
 
+from backend import LogManager
 from backend.core.channel import Channel
 from backend.core.event import Event, EventType
 from backend.core.message_broker import MessageBroker
@@ -8,7 +9,8 @@ from backend.core.messages import MessageType
 
 
 async def start_file_monitor(broker: MessageBroker):
-    print("[FileMonitor] Started")
+    LogManager.get().info("Started", source="FileMonitor")
+
     while True:
         await asyncio.sleep(3)
         if random.random() < 0.3:

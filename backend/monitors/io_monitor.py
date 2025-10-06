@@ -2,13 +2,14 @@
 import asyncio
 import random
 
+from backend import LogManager
 from backend.core.channel import Channel
 from backend.core.event import Event, EventType
 from backend.core.messages import MessageType
 from backend.core.message_broker import MessageBroker
 
 async def start_io_monitor(broker: MessageBroker):
-    print("[IOMonitor] Started")
+    LogManager.get().info("Started", source="IOMonitor")
     while True:
         io_rate = random.randint(20, 200)
         if (io_rate > 150):
