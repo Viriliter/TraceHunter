@@ -12,3 +12,4 @@ backend/monitors/__pycache__/
 logs/
 *.log
 
+/.idea
