@@ -4,7 +4,7 @@ import math
 
 from backend import LogManager
 from backend.core.channel import Channel
-from backend.core.event import Event, EventType
+from backend.core.event import Event, EventType, Payload
 from backend.core.messages import MessageType
 from backend.core.message_broker import MessageBroker
 
@@ -42,7 +42,7 @@ async def start_entropy_monitor(broker: MessageBroker):
                 Event(
                     EventType.ALERT,
                     MessageType.HIGH_FILE_ENTROPY,
-                    f"Detected high-entropy content (H={entropy:.2f})"
+                    Payload(f"Detected high-entropy content (H={entropy:.2f})")
                 ),
             )
         await asyncio.sleep(4)

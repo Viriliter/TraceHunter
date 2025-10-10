@@ -4,7 +4,7 @@ import random
 
 from backend import LogManager
 from backend.core.channel import Channel
-from backend.core.event import Event, EventType
+from backend.core.event import Event, EventType, Payload
 from backend.core.messages import MessageType
 from backend.core.message_broker import MessageBroker
 
@@ -16,5 +16,5 @@ async def start_io_monitor(broker: MessageBroker):
             await broker.publish(Channel.MONITOR,
                                  Event(EventType.ALERT,
                                        MessageType.HIGH_IO_USAGE,
-                                       f"High I/O usage detected: {io_rate} MB/s"))
+                                       Payload(f"High I/O usage detected: {io_rate} MB/s")))
         await asyncio.sleep(3)

@@ -9,7 +9,7 @@ from flask_socketio import SocketIO
 from backend.utils.logging import LogManager, ConsoleHandler, FileHandler, LogLevel
 
 from backend.core.message_broker import MessageBroker
-from backend.analysis.engine import DecisionEngine
+from backend.controller.monitor_handler import MonitorHandler
 
 from backend.monitors.filesystem_monitor import start_file_monitor
 from backend.monitors.io_monitor import start_io_monitor
@@ -34,8 +34,8 @@ def run_async_tasks(tasks: list[asyncio.Task]):
 
     tasks.clear()
 
-    decision_engine = DecisionEngine(BROKER)
-    tasks.append(loop.create_task(decision_engine.run()))
+    monitor_handler = MonitorHandler(BROKER)
+    tasks.append(loop.create_task(monitor_handler.run()))
 
     # Add executor tasks
     tasks.append(loop.create_task(run_executor(BROKER)))

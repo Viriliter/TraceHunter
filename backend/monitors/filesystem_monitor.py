@@ -3,7 +3,7 @@ import random
 
 from backend import LogManager
 from backend.core.channel import Channel
-from backend.core.event import Event, EventType
+from backend.core.event import Event, EventType, Payload
 from backend.core.message_broker import MessageBroker
 from backend.core.messages import MessageType
 
@@ -17,4 +17,4 @@ async def start_file_monitor(broker: MessageBroker):
             await broker.publish(Channel.MONITOR,
                                  Event(EventType.ALERT,
                                        MessageType.SUSPICIOUS_FILE_ENCRYPTION,
-                                       "High file encryption activity detected"))
+                                       Payload("High file encryption activity detected")))

@@ -4,7 +4,7 @@ import json
 
 from backend import LogManager
 from backend.core.channel import Channel
-from backend.core.event import Event, EventType
+from backend.core.event import Event, EventType, Payload
 from backend.core.messages import MessageType
 
 
@@ -68,7 +68,7 @@ class MessageBroker:
 
                 evt_message = payload.get("message", "")
                 evt_details = payload.get("details")
-                yield Event(evt_type, MessageType.from_str(evt_message), evt_details)
+                yield Event(evt_type, MessageType.from_str(evt_message), Payload(evt_details))
 
     async def close(self):
         if self.redis:
