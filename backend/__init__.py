@@ -1,4 +1,5 @@
 import asyncio
+import sys
 from concurrent.futures import ThreadPoolExecutor
 import signal
 
@@ -14,25 +15,20 @@ from backend.monitors.filesystem_monitor import start_file_monitor
 from backend.monitors.io_monitor import start_io_monitor
 from backend.monitors.entropy_monitor import start_entropy_monitor
 
-from backend.app.routes import register_routes
+from backend.routes import register_routes
 from backend.executor.executor import run_executor
 
-# Configure logging
-_logger = LogManager.get()
-_logger.clear_handlers()
-_logger.add_handler(ConsoleHandler())
-
-BROKER = MessageBroker(host="localhost", port=6379)
-
-EXECUTOR = ThreadPoolExecutor(max_workers=4)
-
-TASKS: list[asyncio.Task] = []
+# Global references
+BROKER = None
+EXECUTOR = None
+TASKS = []
+_app_initialized = False
 
 # --------------------------
 # EVENT LOOP TASK LAUNCHER
 # --------------------------
 def run_async_tasks(tasks: list[asyncio.Task]):
-    """Runs all async services in a single asyncio loop (thread-safe)."""
+    """Runs all async services in a single asyncio loop."""
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
 
@@ -54,6 +50,19 @@ def run_async_tasks(tasks: list[asyncio.Task]):
     loop.run_forever()
 
 def create_app():
+    global BROKER, EXECUTOR, TASKS, _app_initialized
+
+    # Configure logging (only once)
+    if not _app_initialized:
+        logger = LogManager.get()
+        logger.clear_handlers()
+        logger.add_handler(ConsoleHandler())
+
+    # Initialize broker and executor
+    BROKER = MessageBroker(host="localhost", port=6379)
+    EXECUTOR = ThreadPoolExecutor(max_workers=4)
+    TASKS = []
+
     # Ensure Flask finds templates and static assets in frontend/
     app = Flask(
         __name__,
@@ -84,6 +93,7 @@ def create_app():
         if loop is not None:
             # Thread-safe stop
             loop.call_soon_threadsafe(loop.stop)
+        sys.exit()
 
     # Register signal handler only in main thread
     signal.signal(signal.SIGINT, lambda s, f: shutdown())
@@ -92,10 +102,5 @@ def create_app():
     EXECUTOR.submit(run_async_tasks, TASKS)
 
     LogManager.get().info("Flask app initialized and services executor running.", source="INIT")
+    _app_initialized = True
     return app
-
-if __name__ == '__main__':
-    app = create_app()
-    LogManager.get().info("Launching Flask server at http://127.0.0.1:5000 ...", source="SYSTEM")
-
-    app.run(host="0.0.0.0", port=5000, debug=True, use_reloader=False)

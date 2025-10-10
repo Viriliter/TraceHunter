@@ -1,5 +1,8 @@
 import sys
+import os
 import time
+import mmap
+
 import pywintrace
 import threading
 import psutil
@@ -10,8 +13,23 @@ import winreg
 
 # Kernel File provider GUID
 # Get-NetEventProvider -ShowInstalled | Select-Object Name, Guid
+"""
+ Get-NetEventProvider -ShowInstalled | Where-Object { $_.Name -eq "Microsoft-Windows-Kernel-File" } | Select-Object Name, Guid
+"""
 KERNEL_PROCESS_GUID = pywintrace.GUID("{22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716}")
 KERNEL_FILE_GUID = pywintrace.GUID("{EDD08927-9CC4-4E65-B970-C2560FB5C289}")
+
+WHITE_LIST_PROCESSES = [
+    "pycharm64.exe"
+]
+
+WHITE_LIST_DIRS = [
+    "C:\\Users\\MSI\\AppData\\",
+    "C:\\Program Files\\WindowsApps\\",
+    "C:\\Users\\MSI\\OneDrive\\",
+    "C:\\ProgramData\\",
+    "C:\\Device\\"
+]
 
 #import subprocess
 #
@@ -40,13 +58,61 @@ def nt_to_dos_path(nt_path):
             return nt_path.replace(device_path, f"{drive}:")
     return nt_path
 
-def calculate_entropy(data: bytes) -> float:
-    if not data:
+"""
+def calculate_entropy(file_path) -> float:
+    try:
+        with open(file_path, 'rb') as f:
+            data = f.read()
+
+        if not data:
+            return 0.0
+
+        byte_counts = Counter(data)
+        total_bytes = len(data)
+
+        entropy = 0.0
+        for count in byte_counts.values():
+            p_x = count / total_bytes
+            entropy -= p_x * math.log2(p_x)
+
+        return entropy
+    except PermissionError as e:
+        print(f"Permission denied: {e}")
+    except FileNotFoundError as e:
+        print(f"File not found: {e}")
+    except Exception as e:
+        print(f"Other error: {e}")
+    finally:
+        return -1
+"""
+
+def calculate_entropy(block):
+    if not block:
         return 0.0
-    counter = Counter(data)
-    total = len(data)
-    entropy = -sum((count / total) * math.log2(count / total) for count in counter.values())
-    return round(entropy, 4)
+    counter = Counter(block)
+    total = len(block)
+    return -sum((count / total) * math.log2(count / total) for count in counter.values())
+
+def scan_entropy_mmap(file_path, block_size=4096):
+    entropies = []
+    try:
+        with open(file_path, 'rb') as f:
+            mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+            for i in range(0, len(mm), block_size):
+                block = mm[i:i+block_size]
+                entropy = calculate_entropy(block)
+                entropies.append((i, entropy))
+            mm.close()
+        return entropies
+    except PermissionError as e:
+        print(f"Permission denied: {e}")
+    except FileNotFoundError as e:
+        print(f"File not found: {e}")
+    except Exception as e:
+        print(f"Other error: {e}")
+    finally:
+        return -1
+
 
 def resolve_process_name(pid):
     try:
@@ -75,19 +141,33 @@ def callback(event):
     tid = header.get("ThreadId", "Unknown")
     proc_name = resolve_process_name(pid)
 
+    # Normalize file path
+    file_name = nt_to_dos_path(file_name)
+    normal_path = os.path.normpath(file_name)
+    abs_path: str = os.path.abspath(normal_path)
+
+    # Skip if in white list
+    for prefix in WHITE_LIST_DIRS:
+        if abs_path.startswith(prefix):
+            return
+
+    # Skip if process in white list
+    if proc_name in WHITE_LIST_PROCESSES:
+        return
+
     # Print based on event ID or task name
     if descriptor.get("Id") == 10 or task_name.upper() == "NAMECREATE":
-        print(f"[CREATE] {file_name} by {proc_name} (PID {pid}, TID {tid})")
-        entropy = calculate_entropy(file_name.encode('utf-8'))
+        print(f"[CREATE] {abs_path} by {proc_name} (PID {pid}, TID {tid})")
+        entropy = calculate_entropy(abs_path)
         print(f"entropy:{entropy}")
-        if entropy > 7.9:
+        if entropy > 7.5:
             print("High-entropy file likely encrypted")
     elif descriptor.get("Id") == 11 or task_name.upper() == "NAMEDELETE":
-        print(f"[DELETE] {file_name} by {proc_name} (PID {pid}, TID {tid})")
+        print(f"[DELETE] {abs_path} by {proc_name} (PID {pid}, TID {tid})")
     elif descriptor.get("Id") == 12 or task_name.upper() == "NAMEMODIFY":
-        print(f"[MODIFY] {file_name} by {proc_name} (PID {pid}, TID {tid})")
-        entropy = calculate_entropy(file_name.encode('utf-8'))
-        if entropy > 7.9:
+        print(f"[MODIFY] {abs_path} by {proc_name} (PID {pid}, TID {tid})")
+        entropy = calculate_entropy(abs_path)
+        if entropy > 7.5:
             print("High-entropy file likely encrypted")
     else:
         print(f"[OTHER] Event ID {event_id} — Task: {task_name}")

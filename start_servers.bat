@@ -1,0 +1,76 @@
+@echo off
+REM ========================================
+REM Ransomware Detector - Server Starter
+REM ========================================
+REM This script initiates both backend and frontend servers
+
+echo ========================================
+echo Ransomware Detector Server Starter
+echo ========================================
+echo.
+
+REM Get the directory where this batch file is located
+set "SCRIPT_DIR=%~dp0"
+set "SCRIPT_DIR=%SCRIPT_DIR:~0,-1%"
+
+REM Check if virtual environment exists
+if exist "%SCRIPT_DIR%\.venv\Scripts\activate.bat" (
+    echo Found virtual environment (.venv)
+    set "PYTHON_CMD=%SCRIPT_DIR%\.venv\Scripts\python.exe"
+    set "VENV_ACTIVATE=%SCRIPT_DIR%\.venv\Scripts\activate.bat"
+) else (
+    echo Warning: Virtual environment not found, using system Python
+    set "PYTHON_CMD=python"
+    set "VENV_ACTIVATE="
+)
+
+REM Set defaults if not found
+if not defined BACKEND_HOST set BACKEND_HOST=0.0.0.0
+if not defined BACKEND_PORT set BACKEND_PORT=4100
+if not defined FRONTEND_HOST set FRONTEND_HOST=localhost
+if not defined FRONTEND_PORT set FRONTEND_PORT=4200
+
+echo [1/3] Starting Flask Backend Server...
+echo Backend will use configuration from .env file
+echo Expected: http://127.0.0.1:%BACKEND_PORT%
+echo Python: %PYTHON_CMD%
+echo.
+
+REM Initiate backend server (Python will read .env automatically)
+if defined VENV_ACTIVATE (
+    start "Flask Backend" cmd /k "cd /d "%SCRIPT_DIR%" && call "%VENV_ACTIVATE%" && python "%SCRIPT_DIR%\run.py""
+) else (
+    start "Flask Backend" cmd /k "cd /d "%SCRIPT_DIR%" && "%PYTHON_CMD%" "%SCRIPT_DIR%\run.py""
+)
+
+REM Wait a few seconds to ensure the backend starts before the frontend
+timeout /t 3 /nobreak >nul
+
+echo [2/3] Starting Angular Frontend Server...
+echo Frontend: http://%FRONTEND_HOST%:%FRONTEND_PORT%
+echo.
+
+REM Initiate frontend server
+start "Angular Frontend" cmd /k "cd /d "%SCRIPT_DIR%\frontend" && npm start -- --host=%FRONTEND_HOST% --port=%FRONTEND_PORT%"
+
+echo.
+echo [3/3] Servers Started Successfully!
+echo ========================================
+echo Backend:  http://127.0.0.1:%BACKEND_PORT%
+echo Frontend: http://%FRONTEND_HOST%:%FRONTEND_PORT%
+echo ========================================
+echo.
+echo Configuration is managed in .env file
+echo Edit .env to change ports and hosts
+echo.
+echo Press any key to open the application in browser...
+pause >nul
+
+REM Open the frontend in the default web browser
+start http://%FRONTEND_HOST%:%FRONTEND_PORT%
+
+echo.
+echo Both servers are running in separate windows.
+echo Close those windows to stop the servers.
+echo.
+pause
