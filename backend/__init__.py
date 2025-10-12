@@ -6,6 +6,7 @@ import signal
 from flask import Flask
 from flask_socketio import SocketIO
 
+from backend.core.session_manager import SessionManager
 from backend.utils.logging import LogManager, ConsoleHandler, FileHandler, LogLevel
 
 from backend.core.message_broker import MessageBroker
@@ -41,7 +42,7 @@ def run_async_tasks(tasks: list[asyncio.Task]):
     tasks.append(loop.create_task(run_executor(BROKER)))
 
     # Add monitor tasks
-    tasks.append(loop.create_task(start_file_monitor(BROKER)))
+    #tasks.append(loop.create_task(start_file_monitor(BROKER)))
     tasks.append(loop.create_task(start_io_monitor(BROKER)))
     # tasks.append(loop.create_task(start_entropy_monitor(BROKER)))
     # tasks.append(loop.create_task(start_registry_monitor(BROKER)))
@@ -101,6 +102,7 @@ def create_app():
     # Submit async event loop to executor
     EXECUTOR.submit(run_async_tasks, TASKS)
 
-    LogManager.get().info("Flask app initialized and services executor running.", source="INIT")
+    session_manager = SessionManager()
+    LogManager.get().info(f"Backend initialized and service executor is running. (Session ID: {session_manager.get_session_id()})", source="INIT")
     _app_initialized = True
     return app

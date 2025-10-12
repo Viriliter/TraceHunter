@@ -14,7 +14,6 @@ from backend import create_app, LogManager
 BACKEND_HOST = os.environ.get('BACKEND_HOST', '0.0.0.0')
 BACKEND_PORT = int(os.environ.get('BACKEND_PORT', '4100'))
 
-# Flask CLI için app nesnesini expose et
 app = create_app()
 
 def main():
