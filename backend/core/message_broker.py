@@ -2,7 +2,7 @@ import asyncio
 import redis.asyncio as redis
 import json
 
-from backend import LogManager
+from backend.utils.logging import LogManager
 from backend.core.channel import Channel
 from backend.core.event import Event, EventType, Payload
 from backend.core.messages import MessageType

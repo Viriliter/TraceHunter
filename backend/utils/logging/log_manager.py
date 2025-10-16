@@ -15,9 +15,9 @@ class LogManager:
     _instance: Optional['LogManager'] = None
     _lock = threading.RLock()
 
-    def __init__(self, level: LogLevel = LogLevel.INFO) -> None:
-        self._level: LogLevel = level
-        self._handlers: List[LogHandler] = [ConsoleHandler()]
+    def __init__(self, level_filter: int = 0) -> None:
+        self._level_filter: int = level_filter
+        self._handlers: List[LogHandler] = [ConsoleHandler()]  # Default to console handler
         self._hlock = threading.RLock()
 
     @classmethod
@@ -28,8 +28,8 @@ class LogManager:
                     cls._instance = LogManager()
         return cls._instance
 
-    def set_level(self, level: LogLevel) -> None:
-        self._level = level
+    def set_level(self, level: int) -> None:
+        self._level_filter = level
 
     def add_handler(self, handler: LogHandler) -> None:
         with self._hlock:
@@ -48,7 +48,8 @@ class LogManager:
         file: Optional[str] = None,
         line: Optional[int] = None,
     ) -> None:
-        if level.value < self._level.value:
+        # Filter out messages below the current level
+        if level.value < self._level_filter:
             return
 
         # Auto-detect source/file/line if not provided
@@ -99,3 +100,9 @@ class LogManager:
 
     def critical(self, msg: str, **kw) -> None:
         self._log(LogLevel.CRITICAL, msg, **kw)
+
+    def exception(self, msg: str, **kw) -> None:
+        self._log(LogLevel.EXCEPTION, msg, **kw)
+
+    def trace(self, msg: str, **kw) -> None:
+        self._log(LogLevel.TRACE, msg, **kw)

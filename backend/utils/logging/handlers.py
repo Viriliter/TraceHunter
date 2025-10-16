@@ -1,4 +1,6 @@
+from enum import Enum
 from typing import Protocol
+from dataclasses import dataclass
 
 import sys
 import os
@@ -7,41 +9,45 @@ import threading
 from .log_record import LogRecord
 from .log_level import LogLevel
 
-try:
-    from colorama import init as colorama_init, Fore, Style
-    colorama_init(autoreset=True)
-except Exception:
-    class _Dummy:
-        RESET_ALL = ""
-    class _Fore(_Dummy):
-        RED = YELLOW = CYAN = LIGHTRED_EX = ""
-    class _Style(_Dummy):
-        BRIGHT = DIM = ""
-    Fore, Style = _Fore(), _Style()
 
+@dataclass(frozen=True)
+class TerminalColors:
+    RESET: str = "\033[0m"
+    DIM: str = "\033[2m"
+    RED: str = ")\033[31m"
+    GREEN: str = "\033[32m"
+    YELLOW: str = "\033[33m"
+    BLUE: str = "\033[34m"
+    MAGENTA: str = "\033[35m"
+    CYAN: str = "\033[36m"
+    BOLD: str = "\033[1m"
+    UNDERLINE: str = "\033[4m"
+
+class LevelColors(Enum):
+    TRACE     : str = TerminalColors.DIM
+    DEBUG     : str = TerminalColors.CYAN
+    INFO      : str = TerminalColors.BLUE
+    WARNING   : str = TerminalColors.YELLOW
+    ERROR     : str = TerminalColors.RED
+    CRITICAL  : str = TerminalColors.MAGENTA
+    EXCEPTION : str = TerminalColors.BOLD + TerminalColors.RED
 
 class LogHandler(Protocol):
     def emit(self, record: LogRecord) -> None:  # pragma: no cover - interface
         ...
-
 
 class ConsoleHandler:
     def __init__(self, stream=None) -> None:
         self._stream = stream or sys.stdout
         self._lock = threading.RLock()
 
-    def _colorize(self, text: str, level: LogLevel) -> str:
-        if level == LogLevel.DEBUG:
-            return f"{Style.DIM}{Fore.CYAN}{text}{Style.RESET_ALL}"
-        if level == LogLevel.INFO:
+    @staticmethod
+    def _colorize(text: str, level: LogLevel) -> str:
+        level_color = LevelColors.__getitem__(level.name)
+        if not level_color:
             return text
-        if level == LogLevel.WARNING:
-            return f"{Fore.YELLOW}{text}{Style.RESET_ALL}"
-        if level == LogLevel.ERROR:
-            return f"{Fore.RED}{text}{Style.RESET_ALL}"
-        if level == LogLevel.CRITICAL:
-            return f"{Style.BRIGHT}{Fore.LIGHTRED_EX}{text}{Style.RESET_ALL}"
-        return text
+
+        return f"{level_color.value}{text}{TerminalColors.RESET}"
 
     def emit(self, record: LogRecord) -> None:
         out = record.format()

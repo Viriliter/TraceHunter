@@ -1,20 +1,33 @@
 import asyncio
 import random
 
-from backend import LogManager
+from backend.utils.logging import LogManager
+from backend.utils.utility import ENSURE_ADMIN_PRIVILEGES
+from backend.core.task_manager import TaskManager
 from backend.core.channel import Channel
 from backend.core.event import Event, EventType, Payload
-from backend.core.message_broker import MessageBroker
 from backend.core.messages import MessageType
+from backend.monitors.base_monitor import BaseMonitor
 
 
-async def start_file_monitor(broker: MessageBroker):
-    LogManager.get().info("Started", source="FileMonitor")
+class FilesystemMonitor(BaseMonitor):
+    task_name = "FilesystemMonitor"
 
-    while True:
-        await asyncio.sleep(3)
-        if random.random() < 0.3:
-            await broker.publish(Channel.MONITOR,
-                                 Event(EventType.ALERT,
-                                       MessageType.SUSPICIOUS_FILE_ENCRYPTION,
-                                       Payload("High file encryption activity detected")))
+    async def run(self) -> None:
+
+        try:
+            ENSURE_ADMIN_PRIVILEGES()
+        except Exception:
+            LogManager.get().error("Failed to start: Filesystem monitor requires administrative privileges.", source=self.task_name)
+            TaskManager.get().cancel(self.task_name)
+            return
+
+        LogManager.get().info("Started", source=self.task_name)
+
+        while True:
+            await asyncio.sleep(0.1)
+            if random.random() < 0.3:
+                await self._broker.publish(Channel.MONITOR,
+                                           Event(EventType.ALERT,
+                                                 MessageType.SUSPICIOUS_FILE_ENCRYPTION,
+                                                 Payload("High file encryption activity detected")))
