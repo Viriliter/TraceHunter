@@ -7,17 +7,7 @@ import { SidebarComponent } from './components/sidebar/sidebar.component';
   selector: 'app-root',
   standalone: true,
   imports: [RouterOutlet, HeaderComponent, SidebarComponent],
-  template: `
-    <div class="app-container">
-      <app-header></app-header>
-      <div class="main-layout">
-        <app-sidebar></app-sidebar>
-        <main class="main-content">
-          <router-outlet></router-outlet>
-        </main>
-      </div>
-    </div>
-  `,
+  templateUrl: './app.component.html',
   styles: [`
     .app-container {
       min-height: 100vh;
@@ -42,4 +32,3 @@ import { SidebarComponent } from './components/sidebar/sidebar.component';
 export class AppComponent {
   title = 'Ransomware Detector';
 }
-
