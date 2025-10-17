@@ -1,6 +1,7 @@
 from flask import Blueprint, render_template, jsonify, Flask, make_response
 from flask_socketio import SocketIO, emit
 
+from backend import LogManager
 from backend.core.channel import Channel
 from backend.core.event import EventType
 from backend.core.message_broker import MessageBroker
@@ -11,6 +12,7 @@ main_bp = Blueprint("main", __name__)
 
 alerts_store = []  # Could be updated via Redis events
 monitor_stats = {}  # Store monitor statistics
+performance_data = {}  # Store latest performance metrics
 
 @main_bp.route("/")
 def index():
@@ -37,6 +39,17 @@ def get_stats():
         "threatsBlocked": len([a for a in alerts_store if "blocked" in str(a).lower()])
     }
     return jsonify(stats)
+
+@main_bp.route("/api/performance")
+def get_performance():
+    """Return system performance metrics"""
+    return jsonify(performance_data if performance_data else {
+        "cpu": {"usage": 0, "cores": 0},
+        "memory": {"used": 0, "total": 0, "percentage": 0},
+        "disk": {"read": 0, "write": 0, "usage": 0},
+        "network": {"sent": 0, "received": 0, "bandwidth": 0},
+        "timestamp": ""
+    })
 
 def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
     """Register blueprint and start listening to Redis alerts"""
@@ -80,23 +93,34 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
 
                     # Emit alert to all connected clients via WebSocket
                     socketio.emit('new_alert', alert_obj, namespace='/')
-                    print(f"🚨 Alert emitted via WebSocket: [{alert_obj['severity']}] {alert_obj['message']}")
+                    LogManager().trace(f"Alert emitted via WebSocket: [{alert_obj['severity']}] {alert_obj['message']}")
 
                 elif event_type == EventType.METRIC:
-                    # Monitor status update
-                    monitor_name = details.get("monitor", "Unknown")
-                    monitor_data = {
-                        "name": monitor_name,
-                        "status": details.get("status", "active"),
-                        "eventsProcessed": details.get("eventsProcessed", 0),
-                        "lastUpdate": details.get("lastUpdate")
-                    }
+                    # Check if this is a system performance update
+                    message_type = event.get_message()
 
-                    monitor_stats[monitor_name] = monitor_data
+                    if str(message_type) == "system_performance":
+                        # System performance update
+                        global performance_data
+                        performance_data = details
 
-                    # Emit monitor status update
-                    socketio.emit('monitor_update', monitor_data, namespace='/')
-                    print(f"📊 Monitor update emitted: {monitor_name} - {monitor_data['eventsProcessed']} events")
+                        # Emit performance data to all connected clients
+                        socketio.emit('performance_update', performance_data, namespace='/')
+                    else:
+                        # Monitor status update
+                        monitor_name = details.get("monitor", "Unknown")
+                        monitor_data = {
+                            "name": monitor_name,
+                            "status": details.get("status", "active"),
+                            "eventsProcessed": details.get("eventsProcessed", 0),
+                            "lastUpdate": details.get("lastUpdate")
+                        }
+
+                        monitor_stats[monitor_name] = monitor_data
+
+                        # Emit monitor status update
+                        socketio.emit('monitor_update', monitor_data, namespace='/')
+                        LogManager().trace(f"Monitor update emitted via WebSocket: {monitor_name} - {monitor_data['eventsProcessed']} events")
 
         loop.run_until_complete(listen_alerts())
 
@@ -107,17 +131,17 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
     @socketio.on('connect')
     def handle_connect():
         """Handle client connection"""
-        print("✅ Client connected to WebSocket")
+        LogManager().trace("Client connected to WebSocket")
         emit('connection_response', {'status': 'connected'})
 
     @socketio.on('disconnect')
     def handle_disconnect():
         """Handle client disconnection"""
-        print("❌ Client disconnected from WebSocket")
+        LogManager().trace("Client disconnected from WebSocket")
 
     @socketio.on('request_initial_data')
     def handle_initial_data():
         """Send initial data when client connects"""
         emit('initial_alerts', alerts_store)
         emit('initial_monitors', list(monitor_stats.values()))
-        print(f"📤 Initial data sent: {len(alerts_store)} alerts, {len(monitor_stats)} monitors")
+        LogManager().trace(f"Initial data sent: {len(alerts_store)} alerts, {len(monitor_stats)} monitors")

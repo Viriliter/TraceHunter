@@ -6,153 +6,155 @@
     </div>
   </div>
 
-  <!-- Detection Settings -->
-  <div class="settings-section">
-    <h3 class="section-title">Detection Settings</h3>
-    <div class="settings-card">
-      <div class="setting-item">
-        <div class="setting-info">
-          <label class="setting-label">Real-time Protection</label>
-          <p class="setting-description">Enable continuous monitoring for ransomware activity</p>
+  <div class="settings-content">
+    <!-- Detection Settings -->
+    <div class="settings-section">
+      <h3 class="section-title">Detection Settings</h3>
+      <div class="settings-card">
+        <div class="setting-item">
+          <div class="setting-info">
+            <label class="setting-label">Real-time Protection</label>
+            <p class="setting-description">Enable continuous monitoring for ransomware activity</p>
+          </div>
+          <label class="toggle">
+            <input type="checkbox" [(ngModel)]="settings.realtimeProtection">
+            <span class="toggle-slider"></span>
+          </label>
         </div>
-        <label class="toggle">
-          <input type="checkbox" [(ngModel)]="settings.realtimeProtection">
-          <span class="toggle-slider"></span>
-        </label>
-      </div>
 
-      <div class="setting-item">
-        <div class="setting-info">
-          <label class="setting-label">Auto Quarantine</label>
-          <p class="setting-description">Automatically isolate suspicious files</p>
+        <div class="setting-item">
+          <div class="setting-info">
+            <label class="setting-label">Auto Quarantine</label>
+            <p class="setting-description">Automatically isolate suspicious files</p>
+          </div>
+          <label class="toggle">
+            <input type="checkbox" [(ngModel)]="settings.autoQuarantine">
+            <span class="toggle-slider"></span>
+          </label>
         </div>
-        <label class="toggle">
-          <input type="checkbox" [(ngModel)]="settings.autoQuarantine">
-          <span class="toggle-slider"></span>
-        </label>
-      </div>
 
-      <div class="setting-item">
-        <div class="setting-info">
-          <label class="setting-label">Process Termination</label>
-          <p class="setting-description">Automatically terminate malicious processes</p>
+        <div class="setting-item">
+          <div class="setting-info">
+            <label class="setting-label">Process Termination</label>
+            <p class="setting-description">Automatically terminate malicious processes</p>
+          </div>
+          <label class="toggle">
+            <input type="checkbox" [(ngModel)]="settings.processTermination">
+            <span class="toggle-slider"></span>
+          </label>
         </div>
-        <label class="toggle">
-          <input type="checkbox" [(ngModel)]="settings.processTermination">
-          <span class="toggle-slider"></span>
-        </label>
-      </div>
 
-      <div class="setting-item">
-        <div class="setting-info">
-          <label class="setting-label">Sensitivity Level</label>
-          <p class="setting-description">Detection sensitivity threshold</p>
+        <div class="setting-item">
+          <div class="setting-info">
+            <label class="setting-label">Sensitivity Level</label>
+            <p class="setting-description">Detection sensitivity threshold</p>
+          </div>
+          <select class="setting-select" [(ngModel)]="settings.sensitivityLevel">
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </select>
         </div>
-        <select class="setting-select" [(ngModel)]="settings.sensitivityLevel">
-          <option value="low">Low</option>
-          <option value="medium">Medium</option>
-          <option value="high">High</option>
-        </select>
-      </div>
-    </div>
-  </div>
-
-  <!-- Monitor Settings -->
-  <div class="settings-section">
-    <h3 class="section-title">Monitor Configuration</h3>
-    <div class="settings-card">
-      <div class="setting-item">
-        <div class="setting-info">
-          <label class="setting-label">File System Monitor</label>
-          <p class="setting-description">Monitor file system changes</p>
-        </div>
-        <label class="toggle">
-          <input type="checkbox" [(ngModel)]="settings.monitors.filesystem">
-          <span class="toggle-slider"></span>
-        </label>
-      </div>
-
-      <div class="setting-item">
-        <div class="setting-info">
-          <label class="setting-label">I/O Monitor</label>
-          <p class="setting-description">Track disk input/output operations</p>
-        </div>
-        <label class="toggle">
-          <input type="checkbox" [(ngModel)]="settings.monitors.io">
-          <span class="toggle-slider"></span>
-        </label>
-      </div>
-
-      <div class="setting-item">
-        <div class="setting-info">
-          <label class="setting-label">Entropy Monitor</label>
-          <p class="setting-description">Analyze file entropy for encryption detection</p>
-        </div>
-        <label class="toggle">
-          <input type="checkbox" [(ngModel)]="settings.monitors.entropy">
-          <span class="toggle-slider"></span>
-        </label>
-      </div>
-
-      <div class="setting-item">
-        <div class="setting-info">
-          <label class="setting-label">Registry Monitor</label>
-          <p class="setting-description">Monitor Windows registry changes</p>
-        </div>
-        <label class="toggle">
-          <input type="checkbox" [(ngModel)]="settings.monitors.registry">
-          <span class="toggle-slider"></span>
-        </label>
-      </div>
-
-      <div class="setting-item">
-        <div class="setting-info">
-          <label class="setting-label">Process Monitor</label>
-          <p class="setting-description">Track process creation and behavior</p>
-        </div>
-        <label class="toggle">
-          <input type="checkbox" [(ngModel)]="settings.monitors.process">
-          <span class="toggle-slider"></span>
-        </label>
       </div>
     </div>
-  </div>
 
-  <!-- Notification Settings -->
-  <div class="settings-section">
-    <h3 class="section-title">Notifications</h3>
-    <div class="settings-card">
-      <div class="setting-item">
-        <div class="setting-info">
-          <label class="setting-label">Desktop Notifications</label>
-          <p class="setting-description">Show system notifications for alerts</p>
+    <!-- Monitor Settings -->
+    <div class="settings-section">
+      <h3 class="section-title">Monitor Configuration</h3>
+      <div class="settings-card">
+        <div class="setting-item">
+          <div class="setting-info">
+            <label class="setting-label">File System Monitor</label>
+            <p class="setting-description">Monitor file system changes</p>
+          </div>
+          <label class="toggle">
+            <input type="checkbox" [(ngModel)]="settings.monitors.filesystem">
+            <span class="toggle-slider"></span>
+          </label>
         </div>
-        <label class="toggle">
-          <input type="checkbox" [(ngModel)]="settings.notifications.desktop">
-          <span class="toggle-slider"></span>
-        </label>
+
+        <div class="setting-item">
+          <div class="setting-info">
+            <label class="setting-label">I/O Monitor</label>
+            <p class="setting-description">Track disk input/output operations</p>
+          </div>
+          <label class="toggle">
+            <input type="checkbox" [(ngModel)]="settings.monitors.io">
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-item">
+          <div class="setting-info">
+            <label class="setting-label">Entropy Monitor</label>
+            <p class="setting-description">Analyze file entropy for encryption detection</p>
+          </div>
+          <label class="toggle">
+            <input type="checkbox" [(ngModel)]="settings.monitors.entropy">
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-item">
+          <div class="setting-info">
+            <label class="setting-label">Registry Monitor</label>
+            <p class="setting-description">Monitor Windows registry changes</p>
+          </div>
+          <label class="toggle">
+            <input type="checkbox" [(ngModel)]="settings.monitors.registry">
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-item">
+          <div class="setting-info">
+            <label class="setting-label">Process Monitor</label>
+            <p class="setting-description">Track process creation and behavior</p>
+          </div>
+          <label class="toggle">
+            <input type="checkbox" [(ngModel)]="settings.monitors.process">
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
       </div>
+    </div>
 
-      <div class="setting-item">
-        <div class="setting-info">
-          <label class="setting-label">Email Alerts</label>
-          <p class="setting-description">Send email notifications for critical alerts</p>
+    <!-- Notification Settings -->
+    <div class="settings-section">
+      <h3 class="section-title">Notifications</h3>
+      <div class="settings-card">
+        <div class="setting-item">
+          <div class="setting-info">
+            <label class="setting-label">Desktop Notifications</label>
+            <p class="setting-description">Show system notifications for alerts</p>
+          </div>
+          <label class="toggle">
+            <input type="checkbox" [(ngModel)]="settings.notifications.desktop">
+            <span class="toggle-slider"></span>
+          </label>
         </div>
-        <label class="toggle">
-          <input type="checkbox" [(ngModel)]="settings.notifications.email">
-          <span class="toggle-slider"></span>
-        </label>
-      </div>
 
-      <div class="setting-item">
-        <div class="setting-info">
-          <label class="setting-label">Sound Alerts</label>
-          <p class="setting-description">Play sound for new alerts</p>
+        <div class="setting-item">
+          <div class="setting-info">
+            <label class="setting-label">Email Alerts</label>
+            <p class="setting-description">Send email notifications for critical alerts</p>
+          </div>
+          <label class="toggle">
+            <input type="checkbox" [(ngModel)]="settings.notifications.email">
+            <span class="toggle-slider"></span>
+          </label>
         </div>
-        <label class="toggle">
-          <input type="checkbox" [(ngModel)]="settings.notifications.sound">
-          <span class="toggle-slider"></span>
-        </label>
+
+        <div class="setting-item">
+          <div class="setting-info">
+            <label class="setting-label">Sound Alerts</label>
+            <p class="setting-description">Play sound for new alerts</p>
+          </div>
+          <label class="toggle">
+            <input type="checkbox" [(ngModel)]="settings.notifications.sound">
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
       </div>
     </div>
   </div>
@@ -171,4 +173,3 @@
     </button>
   </div>
 </div>
-

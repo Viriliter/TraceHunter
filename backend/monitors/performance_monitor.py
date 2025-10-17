@@ -1,0 +1,139 @@
+# monitors/performance_monitor.py
+import asyncio
+import psutil
+from datetime import datetime, timezone
+
+from backend.utils.logging import LogManager
+from backend.core.channel import Channel
+from backend.core.event import Event, EventType, Payload
+from backend.core.messages import MessageType
+from backend.monitors.base_monitor import BaseMonitor
+
+
+class PerformanceMonitor(BaseMonitor):
+    task_name = "PerformanceMonitor"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._last_net_io = None
+        self._last_disk_io = None
+
+    async def run(self) -> None:
+        LogManager.get().info("Started", source=self.task_name)
+
+        # Initialize baseline readings
+        self._last_net_io = psutil.net_io_counters()
+        self._last_disk_io = psutil.disk_io_counters()
+
+        while True:
+            try:
+                performance_data = await self._collect_performance_data()
+
+                # Publish performance data to the message broker
+                await self._broker.publish(
+                    Channel.MONITOR,
+                    Event(
+                        EventType.METRIC,
+                        MessageType.SYSTEM_PERFORMANCE,
+                        Payload(performance_data)
+                    )
+                )
+
+                LogManager.get().trace(
+                    f"Performance metrics published - CPU: {performance_data['cpu']['usage']:.1f}%, "
+                    f"Memory: {performance_data['memory']['percentage']:.1f}%",
+                    source=self.task_name
+                )
+
+            except Exception as e:
+                LogManager.get().error(f"Error collecting performance data: {e}", source=self.task_name)
+
+            await asyncio.sleep(5)  # Update every 5 seconds
+
+    async def _collect_performance_data(self) -> dict:
+        """Collect system performance metrics"""
+
+        # CPU metrics - real-time usage
+        cpu_percent = psutil.cpu_percent(interval=1)
+        cpu_count = psutil.cpu_count(logical=True)
+        cpu_count_physical = psutil.cpu_count(logical=False)
+
+        # Memory metrics - real-time usage
+        memory = psutil.virtual_memory()
+        memory_used_gb = memory.used / (1024 ** 3)
+        memory_total_gb = memory.total / (1024 ** 3)
+
+        # Disk I/O metrics - calculate delta for speed
+        disk_io = psutil.disk_io_counters()
+        disk_read_speed = 0
+        disk_write_speed = 0
+
+        if self._last_disk_io:
+            # Calculate speed in MB/s based on bytes difference
+            read_diff = disk_io.read_bytes - self._last_disk_io.read_bytes
+            write_diff = disk_io.write_bytes - self._last_disk_io.write_bytes
+            disk_read_speed = (read_diff / 5) / (1024 * 1024)  # MB/s over 5 seconds
+            disk_write_speed = (write_diff / 5) / (1024 * 1024)  # MB/s over 5 seconds
+
+        self._last_disk_io = disk_io
+
+        # Disk usage percentage - handle Windows/Linux differences
+        try:
+            if psutil.WINDOWS:
+                # On Windows, use C: drive
+                disk_usage = psutil.disk_usage('C:\\').percent
+            else:
+                # On Linux/Mac, use root
+                disk_usage = psutil.disk_usage('/').percent
+        except Exception as e:
+            LogManager.get().warning(f"Could not get disk usage: {e}", source=self.task_name)
+            disk_usage = 0
+
+        # Network metrics - calculate delta for speed
+        net_io = psutil.net_io_counters()
+        net_sent_speed = 0
+        net_recv_speed = 0
+
+        if self._last_net_io:
+            # Calculate speed in Mbps based on bytes difference
+            sent_diff = net_io.bytes_sent - self._last_net_io.bytes_sent
+            recv_diff = net_io.bytes_recv - self._last_net_io.bytes_recv
+            net_sent_speed = ((sent_diff / 5) * 8) / (1024 * 1024)  # Mbps over 5 seconds
+            net_recv_speed = ((recv_diff / 5) * 8) / (1024 * 1024)  # Mbps over 5 seconds
+
+        self._last_net_io = net_io
+
+        # Additional system info
+        boot_time = psutil.boot_time()
+        uptime_seconds = datetime.now(timezone.utc).timestamp() - boot_time
+
+        return {
+            "cpu": {
+                "usage": round(cpu_percent, 1),
+                "cores": cpu_count,
+                "physical_cores": cpu_count_physical or cpu_count
+            },
+            "memory": {
+                "used": round(memory_used_gb, 2),
+                "total": round(memory_total_gb, 2),
+                "percentage": round(memory.percent, 1),
+                "available": round(memory.available / (1024 ** 3), 2)
+            },
+            "disk": {
+                "read": round(max(0, disk_read_speed), 2),  # Ensure non-negative
+                "write": round(max(0, disk_write_speed), 2),  # Ensure non-negative
+                "usage": round(disk_usage, 1)
+            },
+            "network": {
+                "sent": round(max(0, net_sent_speed), 2),  # Ensure non-negative
+                "received": round(max(0, net_recv_speed), 2),  # Ensure non-negative
+                "bandwidth": 100,  # Could be detected or configured
+                "total_sent_gb": round(net_io.bytes_sent / (1024 ** 3), 2),
+                "total_received_gb": round(net_io.bytes_recv / (1024 ** 3), 2)
+            },
+            "system": {
+                "uptime_seconds": int(uptime_seconds),
+                "uptime_hours": round(uptime_seconds / 3600, 1)
+            },
+            "timestamp": datetime.now(timezone.utc).isoformat()
+        }

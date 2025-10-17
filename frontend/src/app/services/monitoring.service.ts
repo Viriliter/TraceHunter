@@ -1,7 +1,7 @@
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Observable, BehaviorSubject, of } from 'rxjs';
-import { MonitorStatus, SystemStats } from '../models/alert.model';
+import { Observable, BehaviorSubject, ReplaySubject } from 'rxjs';
+import { MonitorStatus, SystemStats, SystemPerformance } from '../models/alert.model';
 import { WebsocketService } from './websocket.service';
 
 @Injectable({
@@ -21,24 +21,36 @@ export class MonitoringService {
   });
   public stats$ = this.statsSubject.asObservable();
 
+  // Use ReplaySubject to automatically replay last value to new subscribers
+  private performanceSubject = new ReplaySubject<SystemPerformance>(1);
+  public performance$ = this.performanceSubject.asObservable();
+
   constructor(
     private http: HttpClient,
     private websocketService: WebsocketService
   ) {
     this.initializeWebSocket();
     this.loadSystemStats();
+
+    // Subscribe to WebSocket performance updates
+    this.websocketService.performanceUpdates.subscribe({
+      next: (performance) => {
+        this.performanceSubject.next(performance);
+      },
+      error: (error) => {
+        console.error('Performance subscription error:', error);
+      }
+    });
   }
 
   private initializeWebSocket(): void {
     // Listen for initial monitors data
     this.websocketService.initialMonitors.subscribe(monitors => {
-      console.log('🖥️ Received initial monitors from WebSocket:', monitors);
       this.monitorsSubject.next(monitors);
     });
 
     // Listen for real-time monitor updates
     this.websocketService.monitorUpdates.subscribe(monitor => {
-      console.log('📊 Monitor update received:', monitor);
       const currentMonitors = this.monitorsSubject.value;
       const index = currentMonitors.findIndex(m => m.name === monitor.name);
 
@@ -55,7 +67,6 @@ export class MonitoringService {
     // Load fallback data if WebSocket is not connected
     this.websocketService.connectionStatus.subscribe(connected => {
       if (!connected) {
-        console.log('⚠️ WebSocket disconnected - using fallback data');
         this.loadMonitorsViaHttp();
       }
     });
@@ -93,19 +104,35 @@ export class MonitoringService {
     return this.stats$;
   }
 
+  getSystemPerformance(): Observable<SystemPerformance> {
+    return this.performance$;
+  }
+
+  loadSystemPerformance(): void {
+    this.http.get<SystemPerformance>(`${this.apiUrl}/performance`).subscribe(
+      performance => {
+        this.performanceSubject.next(performance);
+      },
+      error => {
+        console.error('Error loading system performance:', error);
+        // Don't generate mock data here, let WebSocket handle it
+      }
+    );
+  }
+
   private getMockMonitors(): MonitorStatus[] {
     return [
       {
         name: 'File System Monitor',
         status: 'active',
         lastUpdate: new Date().toISOString(),
-        eventsProcessed: 1523
+        eventsProcessed: 0
       },
       {
         name: 'I/O Monitor',
         status: 'active',
         lastUpdate: new Date().toISOString(),
-        eventsProcessed: 892
+        eventsProcessed: 0
       },
       {
         name: 'Entropy Monitor',
@@ -123,7 +150,7 @@ export class MonitoringService {
         name: 'Process Monitor',
         status: 'active',
         lastUpdate: new Date().toISOString(),
-        eventsProcessed: 2341
+        eventsProcessed: 0
       }
     ];
   }

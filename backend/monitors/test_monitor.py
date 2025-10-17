@@ -121,7 +121,7 @@ class TestMonitor(BaseMonitor):
         )
 
         # Publish to message broker
-        await self.broker.publish(Channel.MONITOR, event)
+        await self._broker.publish(Channel.MONITOR, event)
 
         LogManager.get().info(
             f"Test alert #{self.alert_count} generated: [{severity.upper()}] {message}",
@@ -141,7 +141,7 @@ class TestMonitor(BaseMonitor):
             }
         )
 
-        await self.broker.publish(Channel.MONITOR, event)
+        await self._broker.publish(Channel.MONITOR, event)
 
         LogManager.get().debug(
             f"Status update sent - Events processed: {self.alert_count}",

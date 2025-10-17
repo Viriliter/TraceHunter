@@ -9,6 +9,27 @@ echo Ransomware Detector Server Starter
 echo ========================================
 echo.
 
+REM Check if Redis is running
+echo [0/3] Checking Redis Server...
+netstat -an | findstr ":6379" >nul 2>&1
+if %ERRORLEVEL% NEQ 0 (
+    echo WARNING: Redis server is not running on port 6379!
+    echo.
+    echo Redis is required for the application to work properly.
+    echo Please start Redis server before continuing.
+    echo.
+    echo Options to start Redis:
+    echo   1. If installed locally: redis-server
+    echo   2. If using Docker: docker run -d -p 6379:6379 redis
+    echo   3. If using WSL: wsl redis-server
+    echo.
+    echo Press any key to continue anyway, or Ctrl+C to exit and start Redis...
+    pause
+) else (
+    echo Redis server is running on port 6379 - OK
+)
+echo.
+
 REM Get the directory where this batch file is located
 set "SCRIPT_DIR=%~dp0"
 set "SCRIPT_DIR=%SCRIPT_DIR:~0,-1%"

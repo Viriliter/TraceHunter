@@ -14,6 +14,7 @@ export class WebsocketService {
   private monitorUpdate$ = new Subject<any>();
   private initialAlerts$ = new Subject<any[]>();
   private initialMonitors$ = new Subject<any[]>();
+  private performanceUpdate$ = new Subject<any>();
 
   constructor() {
     // Connect to Flask-SocketIO backend
@@ -42,30 +43,27 @@ export class WebsocketService {
       this.connectionStatus$.next(false);
     });
 
-    this.socket.on('connection_response', (data: any) => {
-      console.log('Connection response:', data);
-    });
-
     // Alert events
     this.socket.on('new_alert', (alert: any) => {
-      console.log('🚨 New alert received:', alert);
       this.newAlert$.next(alert);
     });
 
     this.socket.on('initial_alerts', (alerts: any[]) => {
-      console.log('📋 Initial alerts received:', alerts.length);
       this.initialAlerts$.next(alerts);
     });
 
     // Monitor events
     this.socket.on('monitor_update', (monitor: any) => {
-      console.log('📊 Monitor update received:', monitor);
       this.monitorUpdate$.next(monitor);
     });
 
     this.socket.on('initial_monitors', (monitors: any[]) => {
-      console.log('🖥️ Initial monitors received:', monitors.length);
       this.initialMonitors$.next(monitors);
+    });
+
+    // Performance events
+    this.socket.on('performance_update', (performance: any) => {
+      this.performanceUpdate$.next(performance);
     });
 
     // Error handling
@@ -99,6 +97,10 @@ export class WebsocketService {
     return this.initialMonitors$.asObservable();
   }
 
+  get performanceUpdates(): Observable<any> {
+    return this.performanceUpdate$.asObservable();
+  }
+
   // Methods to emit events
   requestInitialData(): void {
     this.socket.emit('request_initial_data');
@@ -123,4 +125,3 @@ export class WebsocketService {
     return this.socket && this.socket.connected;
   }
 }
-

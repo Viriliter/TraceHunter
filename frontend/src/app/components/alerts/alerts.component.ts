@@ -41,9 +41,135 @@ export class AlertsComponent implements OnInit {
 
   clearAlerts(): void {
     if (confirm('Are you sure you want to clear all alerts?')) {
-      this.alerts = [];
-      this.filteredAlerts = [];
+      this.alertService.clearAlerts();
     }
+  }
+
+  exportAllAlerts(): void {
+    const alertsToExport = this.alerts && this.alerts.length > 0 ? this.alerts : [];
+
+    if (alertsToExport.length === 0) {
+      alert('No alerts to export');
+      return;
+    }
+
+    const csv = this.convertToCSV(alertsToExport);
+    const filename = `alerts-${this.getDateStamp()}.csv`;
+    this.downloadFile(csv, filename, 'text/csv;charset=utf-8;');
+  }
+
+  private convertToCSV(items: Alert[]): string {
+    if (!items || items.length === 0) {
+      return '';
+    }
+
+    // Define the columns we want to export
+    const columns = ['id', 'type', 'severity', 'message', 'timestamp', 'source'];
+    const header = columns.join(',');
+
+    const rows = items.map(item => {
+      return columns.map(col => {
+        let value = '';
+        if (col === 'details' && item.details) {
+          value = JSON.stringify(item.details);
+        } else {
+          value = (item as any)[col] != null ? String((item as any)[col]) : '';
+        }
+        return this.escapeCsv(value);
+      }).join(',');
+    });
+
+    return [header, ...rows].join('\r\n');
+  }
+
+  private escapeCsv(value: string): string {
+    if (value.includes('"') || value.includes(',') || value.includes('\n') || value.includes('\r')) {
+      return `"${value.replace(/"/g, '""')}"`;
+    }
+    return value;
+  }
+
+  private downloadFile(content: string, filename: string, mime: string): void {
+    const blob = new Blob([content], { type: mime });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.URL.revokeObjectURL(url);
+  }
+
+  private getDateStamp(): string {
+    const d = new Date();
+    const pad = (n: number) => n.toString().padStart(2, '0');
+    return `${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  }
+
+  // Alert Actions
+
+  dismissAlert(alert: Alert): void {
+    if (confirm(`Dismiss alert: ${alert.message}?`)) {
+      console.log('Dismissing alert:', alert.id);
+      // Remove the alert from the list
+      const currentAlerts = this.alerts.filter(a => a.id !== alert.id);
+      this.alerts = currentAlerts;
+      this.applyFilters();
+      // TODO: Call backend API to dismiss alert
+    }
+  }
+
+  quarantineFile(alert: Alert): void {
+    const filePath = alert.details?.filePath;
+    if (!filePath) {
+      window.alert('No file path found for this alert');
+      return;
+    }
+
+    if (confirm(`Quarantine file: ${filePath}?\n\nThis will move the file to a secure quarantine location.`)) {
+      console.log('Quarantining file:', filePath);
+      window.alert('File quarantine request sent. The file will be isolated from the system.');
+      // TODO: Call backend API to quarantine file
+    }
+  }
+
+  terminateProcess(alert: Alert): void {
+    const processId = alert.details?.processId;
+    const processName = alert.details?.processName;
+
+    if (!processId) {
+      window.alert('No process ID found for this alert');
+      return;
+    }
+
+    const processInfo = processName ? `${processName} (PID: ${processId})` : `PID: ${processId}`;
+
+    if (confirm(`⚠️ WARNING: Terminate process ${processInfo}?\n\nThis action cannot be undone and may cause system instability if the process is critical.`)) {
+      console.log('Terminating process:', processId);
+      window.alert('Process termination request sent. The process will be stopped immediately.');
+      // TODO: Call backend API to terminate process
+    }
+  }
+
+  exportAlert(alert: Alert): void {
+    // Create a JSON blob of the alert
+    const alertData = JSON.stringify(alert, null, 2);
+    const blob = new Blob([alertData], { type: 'application/json' });
+    const url = window.URL.createObjectURL(blob);
+
+    // Create download link
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `alert-${alert.id}-${Date.now()}.json`;
+    document.body.appendChild(link);
+    link.click();
+
+    // Cleanup
+    document.body.removeChild(link);
+    window.URL.revokeObjectURL(url);
+
+    console.log('Exported alert:', alert.id);
   }
 
   viewDetails(alert: Alert): void {

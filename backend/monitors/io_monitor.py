@@ -15,9 +15,9 @@ class IOMonitor(BaseMonitor):
         LogManager.get().info("Started", source=self.task_name)
         while True:
             io_rate = random.randint(20, 200)
-            if (io_rate > 20):
+            if (io_rate > 150):
                 await self._broker.publish(Channel.MONITOR,
                                      Event(EventType.ALERT,
                                            MessageType.HIGH_IO_USAGE,
                                            Payload(f"High I/O usage detected: {io_rate} MB/s")))
-            await asyncio.sleep(0.5)
+            await asyncio.sleep(5)

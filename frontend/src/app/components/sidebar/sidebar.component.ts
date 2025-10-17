@@ -13,17 +13,32 @@ import { RouterModule } from '@angular/router';
       border-right: 1px solid var(--border-color);
       display: flex;
       flex-direction: column;
-      min-height: calc(100vh - 65px);
-      max-height: calc(100vh - 65px);
-      position: sticky;
-      top: 65px;
-      overflow-y: auto;
+      height: 100%;
+      overflow: hidden;
     }
 
     .nav-menu {
       flex: 1;
       padding: 1.5rem 0;
       overflow-y: auto;
+      overflow-x: hidden;
+      
+      &::-webkit-scrollbar {
+        width: 6px;
+      }
+      
+      &::-webkit-scrollbar-track {
+        background: rgba(255, 255, 255, 0.05);
+      }
+      
+      &::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, 0.2);
+        border-radius: 3px;
+        
+        &:hover {
+          background: rgba(255, 255, 255, 0.3);
+        }
+      }
     }
 
     .nav-item {

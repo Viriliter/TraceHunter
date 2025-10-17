@@ -24,7 +24,11 @@ export class AlertService {
     this.websocketService.initialAlerts.subscribe(alerts => {
       console.log('📥 Received initial alerts from WebSocket:', alerts);
       const parsedAlerts = this.parseAlerts(alerts);
-      this.alertsSubject.next(parsedAlerts);
+      // Sort alerts by timestamp descending (most recent first)
+      const sortedAlerts = parsedAlerts.sort((a, b) =>
+        new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+      );
+      this.alertsSubject.next(sortedAlerts);
     });
 
     // Listen for new alerts in real-time
@@ -32,7 +36,8 @@ export class AlertService {
       console.log('🚨 New alert received via WebSocket:', alert);
       const currentAlerts = this.alertsSubject.value;
       const parsedAlert = this.parseAlert(alert);
-      this.alertsSubject.next([...currentAlerts, parsedAlert]);
+      // Add new alert at the beginning of the array
+      this.alertsSubject.next([parsedAlert, ...currentAlerts]);
     });
 
     // Fallback: Load initial data via HTTP if WebSocket is not connected
@@ -49,7 +54,11 @@ export class AlertService {
   private loadAlertsViaHttp(): void {
     this.http.get<any[]>(`${this.apiUrl}/alerts`).subscribe(alerts => {
       const parsedAlerts = this.parseAlerts(alerts);
-      this.alertsSubject.next(parsedAlerts);
+      // Sort alerts by timestamp descending (most recent first)
+      const sortedAlerts = parsedAlerts.sort((a, b) =>
+        new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+      );
+      this.alertsSubject.next(sortedAlerts);
     });
   }
 
@@ -138,5 +147,10 @@ export class AlertService {
       info: '#6b7280'
     };
     return colors[severity] || colors.info;
+  }
+
+  clearAlerts(): void {
+    console.log('🗑️ Clearing all alerts');
+    this.alertsSubject.next([]);
   }
 }

@@ -6,6 +6,7 @@ class MessageType(Enum):
     HIGH_FILE_ENTROPY = "high_file_entropy"
     HIGH_IO_USAGE = "high_io_usage"
     TERMINATE_PROCESS = "terminate_process"
+    SYSTEM_PERFORMANCE = "system_performance"
 
     @staticmethod
     def from_str(label: str) -> 'MessageType':
@@ -19,4 +20,3 @@ class MessageType(Enum):
 
     def __str__(self):
         return self.value
-

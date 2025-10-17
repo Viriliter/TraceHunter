@@ -10,21 +10,22 @@ import { SidebarComponent } from './components/sidebar/sidebar.component';
   templateUrl: './app.component.html',
   styles: [`
     .app-container {
-      min-height: 100vh;
+      height: 100vh;
       display: flex;
       flex-direction: column;
+      overflow: hidden;
     }
 
     .main-layout {
       display: flex;
       flex: 1;
       overflow: hidden;
+      min-height: 0;
     }
 
     .main-content {
       flex: 1;
-      overflow-y: auto;
-      padding: 2rem;
+      overflow: hidden;
       background: var(--dark-bg);
     }
   `]

@@ -34,3 +34,25 @@ export interface ProcessInfo {
   activities: string[];
 }
 
+export interface SystemPerformance {
+  cpu: {
+    usage: number;
+    cores: number;
+  };
+  memory: {
+    used: number;
+    total: number;
+    percentage: number;
+  };
+  disk: {
+    read: number;
+    write: number;
+    usage: number;
+  };
+  network: {
+    sent: number;
+    received: number;
+    bandwidth: number;
+  };
+  timestamp: string;
+}
