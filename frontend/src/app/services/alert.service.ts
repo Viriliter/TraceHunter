@@ -1,70 +1,106 @@
 import { Injectable } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Observable, Subject, interval } from 'rxjs';
-import { map, switchMap, startWith } from 'rxjs/operators';
+import { Observable, BehaviorSubject } from 'rxjs';
 import { Alert } from '../models/alert.model';
+import { WebsocketService } from './websocket.service';
 
 @Injectable({
   providedIn: 'root'
 })
 export class AlertService {
   private apiUrl = '/api';
-  private alertsSubject = new Subject<Alert[]>();
+  private alertsSubject = new BehaviorSubject<Alert[]>([]);
   public alerts$ = this.alertsSubject.asObservable();
 
-  constructor(private http: HttpClient) {
-    this.startPolling();
+  constructor(
+    private http: HttpClient,
+    private websocketService: WebsocketService
+  ) {
+    this.initializeWebSocket();
   }
 
-  private startPolling(): void {
-    // Poll every 2 seconds
-    interval(2000)
-      .pipe(
-        startWith(0),
-        switchMap(() => this.getAlerts())
-      )
-      .subscribe(alerts => {
-        this.alertsSubject.next(alerts);
-      });
+  private initializeWebSocket(): void {
+    // Listen for initial alerts when connection is established
+    this.websocketService.initialAlerts.subscribe(alerts => {
+      console.log('📥 Received initial alerts from WebSocket:', alerts);
+      const parsedAlerts = this.parseAlerts(alerts);
+      this.alertsSubject.next(parsedAlerts);
+    });
+
+    // Listen for new alerts in real-time
+    this.websocketService.newAlerts.subscribe(alert => {
+      console.log('🚨 New alert received via WebSocket:', alert);
+      const currentAlerts = this.alertsSubject.value;
+      const parsedAlert = this.parseAlert(alert);
+      this.alertsSubject.next([...currentAlerts, parsedAlert]);
+    });
+
+    // Fallback: Load initial data via HTTP if WebSocket is not connected
+    this.websocketService.connectionStatus.subscribe(connected => {
+      if (connected) {
+        console.log('✅ WebSocket connected - using real-time updates');
+      } else {
+        console.log('⚠️ WebSocket disconnected - using HTTP fallback');
+        this.loadAlertsViaHttp();
+      }
+    });
+  }
+
+  private loadAlertsViaHttp(): void {
+    this.http.get<any[]>(`${this.apiUrl}/alerts`).subscribe(alerts => {
+      const parsedAlerts = this.parseAlerts(alerts);
+      this.alertsSubject.next(parsedAlerts);
+    });
   }
 
   getAlerts(): Observable<Alert[]> {
-    return this.http.get<string[]>(`${this.apiUrl}/alerts`).pipe(
-      map(rawAlerts => this.parseAlerts(rawAlerts))
-    );
+    return this.alerts$;
   }
 
-  private parseAlerts(rawAlerts: string[]): Alert[] {
-    return rawAlerts.map((alertStr, index) => {
-      try {
-        // Parse alert string format from backend
-        const match = alertStr.match(/\[(\w+)\]\s*\[([^\]]+)\]\s*\[([^\]]+)\]\s*(.+)/);
-        if (match) {
-          const [, severity, timestamp, source, message] = match;
-          return {
-            id: `alert-${Date.now()}-${index}`,
-            timestamp: timestamp,
-            severity: severity.toLowerCase() as any,
-            type: this.inferAlertType(message),
-            message: message,
-            source: source,
-            details: this.parseDetails(message)
-          };
-        }
-      } catch (e) {
-        console.error('Error parsing alert:', e);
-      }
+  private parseAlerts(rawAlerts: any[]): Alert[] {
+    return rawAlerts.map(alert => this.parseAlert(alert));
+  }
 
-      // Fallback format
+  private parseAlert(alert: any): Alert {
+    // If already parsed object from WebSocket
+    if (alert.id && alert.severity && alert.message) {
       return {
-        id: `alert-${Date.now()}-${index}`,
-        timestamp: new Date().toISOString(),
-        severity: 'info',
-        type: 'Unknown',
-        message: alertStr,
-        source: 'System'
+        id: alert.id,
+        timestamp: alert.timestamp || new Date().toISOString(),
+        severity: alert.severity.toLowerCase(),
+        type: alert.type || this.inferAlertType(alert.message),
+        message: alert.message,
+        source: alert.source || 'System',
+        details: alert.details || this.parseDetails(alert.message)
       };
-    });
+    }
+
+    // Parse string format from old backend
+    const alertStr = typeof alert === 'string' ? alert : JSON.stringify(alert);
+    const match = alertStr.match(/\[(\w+)\]\s*\[([^\]]+)\]\s*\[([^\]]+)\]\s*(.+)/);
+
+    if (match) {
+      const [, severity, timestamp, source, message] = match;
+      return {
+        id: `alert-${Date.now()}-${Math.random()}`,
+        timestamp: timestamp,
+        severity: severity.toLowerCase() as any,
+        type: this.inferAlertType(message),
+        message: message,
+        source: source,
+        details: this.parseDetails(message)
+      };
+    }
+
+    // Fallback format
+    return {
+      id: `alert-${Date.now()}-${Math.random()}`,
+      timestamp: new Date().toISOString(),
+      severity: 'info',
+      type: 'Unknown',
+      message: alertStr,
+      source: 'System'
+    };
   }
 
   private inferAlertType(message: string): string {
@@ -99,9 +135,8 @@ export class AlertService {
       high: '#f59e0b',
       medium: '#3b82f6',
       low: '#10b981',
-      info: '#94a3b8'
+      info: '#6b7280'
     };
     return colors[severity] || colors.info;
   }
 }
-

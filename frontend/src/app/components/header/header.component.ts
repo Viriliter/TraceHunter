@@ -1,4 +1,6 @@
-import { Component } from '@angular/core';
+import { Component, OnInit, OnDestroy } from '@angular/core';
+import { Subscription } from 'rxjs';
+import { WebsocketService } from '../../services/websocket.service';
 
 @Component({
   selector: 'app-header',
@@ -136,7 +138,27 @@ import { Component } from '@angular/core';
     }
   `]
 })
-export class HeaderComponent {
+export class HeaderComponent implements OnInit, OnDestroy {
   isSystemActive = true;
   unreadAlerts = 3;
+  isWebSocketConnected = false;
+  private subscription?: Subscription;
+
+  constructor(private websocketService: WebsocketService) {}
+
+  ngOnInit(): void {
+    // Monitor WebSocket connection status
+    this.subscription = this.websocketService.connectionStatus.subscribe(
+      connected => {
+        this.isWebSocketConnected = connected;
+        this.isSystemActive = connected;
+      }
+    );
+  }
+
+  ngOnDestroy(): void {
+    if (this.subscription) {
+      this.subscription.unsubscribe();
+    }
+  }
 }

@@ -14,14 +14,14 @@ from backend import create_app, LogManager
 BACKEND_HOST = os.environ.get('BACKEND_HOST', '0.0.0.0')
 BACKEND_PORT = int(os.environ.get('BACKEND_PORT', '4100'))
 
-app = create_app()
+app, socketio = create_app()
 
 def main():
     LogManager.get().info(
         f"Launching Flask server at {BACKEND_HOST}:{BACKEND_PORT} ...",
         source="SYSTEM"
     )
-    app.run(host=BACKEND_HOST, port=BACKEND_PORT, debug=True, use_reloader=False)
+    socketio.run(app, host=BACKEND_HOST, port=BACKEND_PORT, debug=True, use_reloader=False, allow_unsafe_werkzeug=True)
 
 if __name__ == "__main__":
     main()

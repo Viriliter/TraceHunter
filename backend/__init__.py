@@ -6,6 +6,7 @@ import signal
 
 from flask import Flask
 from flask_socketio import SocketIO
+from flask_cors import CORS
 
 from backend.utils.logging import LogManager, ConsoleHandler, FileHandler, LogLevel
 
@@ -18,6 +19,7 @@ from backend.controller.monitor_handler import MonitorHandler
 from backend.monitors.filesystem_monitor import FilesystemMonitor
 from backend.monitors.io_monitor import IOMonitor
 from backend.monitors.entropy_monitor import EntropyMonitor
+from backend.monitors.test_monitor import TestMonitor
 
 from backend.routes import register_routes
 from backend.executor.executor import Executor
@@ -28,6 +30,7 @@ EXECUTOR = ThreadPoolExecutor(max_workers=4)
 LOG_MANAGER = LogManager()
 SESSION_MANAGER = SessionManager()
 TASK_MANAGER = TaskManager()
+SOCKETIO = None
 
 _app_initialized = False
 
@@ -49,6 +52,7 @@ def run_async_tasks():
     # Monitors
     TASK_MANAGER.add(FilesystemMonitor(BROKER))
     TASK_MANAGER.add(IOMonitor(BROKER))
+    TASK_MANAGER.add(TestMonitor(BROKER))
     #TASK_MANAGER.add(EntropyMonitor(BROKER))
     #TASK_MANAGER.add(RegistryMonitor(BROKER))
 
@@ -61,7 +65,7 @@ def shutdown():
     sys.exit()
 
 def create_app():
-    global BROKER, EXECUTOR, _app_initialized
+    global BROKER, EXECUTOR, SOCKETIO, _app_initialized
 
     # Configure logging (only once)
     if not _app_initialized:
@@ -77,10 +81,14 @@ def create_app():
         static_url_path='/static',
     )
 
-    socketio = SocketIO(app, cors_allowed_origins="*")
+    # Enable CORS
+    CORS(app)
+
+    # Initialize SocketIO
+    SOCKETIO = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
 
     # Import routes
-    register_routes(app, BROKER)
+    register_routes(app, BROKER, SOCKETIO)
 
     # Register signal handler only in main thread
     signal.signal(signal.SIGINT, lambda s, f: shutdown())
@@ -91,4 +99,4 @@ def create_app():
     # Submit async event loop to executor
     EXECUTOR.submit(run_async_tasks)
 
-    return app
+    return app, SOCKETIO
