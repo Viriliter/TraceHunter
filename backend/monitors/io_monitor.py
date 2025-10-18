@@ -28,6 +28,7 @@ class IOMonitor(BaseMonitor):
                     details={
                         "cpu_usage_percent": round(cpu_usage, 2)
                     },
+                    process_path="C:\\Program Files\\HeavyApp\\heavy_process.exe",
                     subject_domain_name=os.environ.get('COMPUTERNAME', 'UNKNOWN')
                 )
                 await self._broker.publish(Channel.MONITOR, event)
@@ -43,6 +44,7 @@ class IOMonitor(BaseMonitor):
                         "disk_read_bytes_per_sec": disk_read,
                         "disk_write_bytes_per_sec": disk_write
                     },
+                    process_path="C:\\Program Files\\HeavyApp\\heavy_process.exe",
                     subject_domain_name=os.environ.get('COMPUTERNAME', 'UNKNOWN')
                 )
                 await self._broker.publish(Channel.MONITOR, event)

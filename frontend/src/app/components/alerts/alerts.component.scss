@@ -488,6 +488,50 @@
   }
 }
 
+// Process Information Section
+.detail-section {
+  margin: 1.5rem 0;
+  padding: 1.25rem;
+  background: rgba(37, 99, 235, 0.05);
+  border: 1px solid rgba(37, 99, 235, 0.2);
+  border-radius: 8px;
+
+  h4 {
+    margin: 0 0 1rem 0;
+    font-size: 1rem;
+    color: var(--primary-color);
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+
+    &::before {
+      content: "⚙️";
+      font-size: 1.125rem;
+    }
+  }
+
+  .detail-row {
+    border-bottom-color: rgba(255, 255, 255, 0.1);
+
+    &:last-child {
+      border-bottom: none;
+      margin-bottom: 0;
+      padding-bottom: 0;
+    }
+  }
+}
+
+.process-path {
+  font-family: 'Courier New', monospace;
+  font-size: 0.8125rem;
+  background: rgba(0, 0, 0, 0.3);
+  padding: 0.375rem 0.625rem;
+  border-radius: 4px;
+  display: inline-block;
+  color: #10b981;
+}
+
 // Responsive Design
 @media (max-width: 768px) {
   .alerts-page {

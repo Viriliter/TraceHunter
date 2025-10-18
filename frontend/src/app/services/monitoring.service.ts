@@ -13,10 +13,10 @@ export class MonitoringService {
   public monitors$ = this.monitorsSubject.asObservable();
 
   private statsSubject = new BehaviorSubject<SystemStats>({
-    totalAlerts: 0,
-    criticalAlerts: 0,
-    activeMonitors: 0,
-    threatsBlocked: 0,
+    total_alerts: 0,
+    critical_alerts: 0,
+    active_monitors: 0,
+    threats_blocked: 0,
     uptime: '0m'
   });
   public stats$ = this.statsSubject.asObservable();
@@ -125,32 +125,32 @@ export class MonitoringService {
       {
         name: 'File System Monitor',
         status: 'active',
-        lastUpdate: new Date().toISOString(),
-        eventsProcessed: 0
+        last_update: new Date().toISOString(),
+        events_processed: 0
       },
       {
         name: 'I/O Monitor',
         status: 'active',
-        lastUpdate: new Date().toISOString(),
-        eventsProcessed: 0
+        last_update: new Date().toISOString(),
+        events_processed: 0
       },
       {
         name: 'Entropy Monitor',
         status: 'inactive',
-        lastUpdate: new Date().toISOString(),
-        eventsProcessed: 0
+        last_update: new Date().toISOString(),
+        events_processed: 0
       },
       {
         name: 'Registry Monitor',
         status: 'inactive',
-        lastUpdate: new Date().toISOString(),
-        eventsProcessed: 0
+        last_update: new Date().toISOString(),
+        events_processed: 0
       },
       {
         name: 'Process Monitor',
         status: 'active',
-        lastUpdate: new Date().toISOString(),
-        eventsProcessed: 0
+        last_update: new Date().toISOString(),
+        events_processed: 0
       }
     ];
   }

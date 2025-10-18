@@ -1,33 +1,30 @@
 export interface Alert {
   id: string;
- alert_id?: string;  // New field from backend
+  alert_id?: string;  // New field from backend
   timestamp: string;
   severity: 'critical' | 'high' | 'medium' | 'low' | 'info' | 'Critical' | 'High' | 'Medium' | 'Low';
   type: string;
   message: string;
   source: string;
-  process_name?: string;  // Changed to match backend naming
-  processName?: string;   // Keep for backward compatibility
-  process_id?: number;    // Changed to match backend naming
-  processId?: number;     // Keep for backward compatibility
-  filePath?: string;
+  process_name?: string;
+  process_id?: number;
+  process_path?: string;
   details?: AlertDetails;
 }
 
 export interface AlertDetails {
+  process_name?: string;
+  process_id?: number;
+  process_path?: string;
   related_events?: any[];
-  event_id?: string;
-  processName?: string;
-  processId?: number;
-  filePath?: string;
   [key: string]: any;
 }
 
 export interface MonitorStatus {
   name: string;
   status: 'active' | 'inactive' | 'error';
-  lastUpdate: string;
-  eventsProcessed: number;
+  last_update: string;
+  events_processed: number;
 }
 
 export interface MonitorEvent {
@@ -35,15 +32,16 @@ export interface MonitorEvent {
   activity: string;
   process_name: string;
   process_id?: number;
+  process_path?: string;
   timestamp: string;
   details: any;
 }
 
 export interface SystemStats {
-  totalAlerts: number;
-  criticalAlerts: number;
-  activeMonitors: number;
-  threatsBlocked: number;
+  total_alerts: number;
+  critical_alerts: number;
+  active_monitors: number;
+  threats_blocked: number;
   uptime?: string;
 }
 
@@ -51,7 +49,7 @@ export interface ProcessInfo {
   pid: number;
   name: string;
   path: string;
-  suspiciousScore: number;
+  suspicious_score: number;
   activities: string[];
 }
 

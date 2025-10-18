@@ -51,8 +51,8 @@ export class DashboardComponent implements OnInit, OnDestroy {
     this.alertService.alerts$.subscribe(alerts => {
       this.recentAlerts = alerts.slice(0, 5);
       if (this.stats) {
-        this.stats.totalAlerts = alerts.length;
-        this.stats.criticalAlerts = alerts.filter(a => a.severity === 'critical').length;
+        this.stats.total_alerts = alerts.length;
+        this.stats.critical_alerts = alerts.filter(a => a.severity === 'critical').length;
       }
     });
   }

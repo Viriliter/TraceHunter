@@ -120,33 +120,41 @@ export class AlertsComponent implements OnInit {
     }
   }
 
-  quarantineFile(alert: Alert): void {
-    const filePath = alert.details?.filePath;
-    if (!filePath) {
-      window.alert('No file path found for this alert');
+  quarantineProcess(alert: Alert): void {
+    const process_id = alert.details?.process_id || alert.process_id || alert.process_id;
+    const process_name = alert.details?.process_name || alert.process_name || alert.process_name;
+
+    if (!process_id && !process_name) {
+      window.alert('No process information found for this alert');
       return;
     }
 
-    if (confirm(`Quarantine file: ${filePath}?\n\nThis will move the file to a secure quarantine location.`)) {
-      console.log('Quarantining file:', filePath);
-      window.alert('File quarantine request sent. The file will be isolated from the system.');
-      // TODO: Call backend API to quarantine file
+    const processInfo = process_name
+      ? (process_id ? `${process_name} (PID: ${process_id})` : process_name)
+      : `PID: ${process_id}`;
+
+    if (confirm(`Quarantine process ${processInfo}?\n\nThis will isolate the process from the system to prevent further malicious activity.`)) {
+      console.log('Quarantining process:', processInfo);
+      window.alert('Process quarantine request sent. The process will be isolated from the system.');
+      // TODO: Call backend API to quarantine process
     }
   }
 
   terminateProcess(alert: Alert): void {
-    const processId = alert.details?.processId;
-    const processName = alert.details?.processName;
+    const processId = alert.details?.process_id || alert.process_id || alert.process_id;
+    const processName = alert.details?.process_name || alert.process_name || alert.process_name;
 
-    if (!processId) {
-      window.alert('No process ID found for this alert');
+    if (!processId && !processName) {
+      window.alert('No process information found for this alert');
       return;
     }
 
-    const processInfo = processName ? `${processName} (PID: ${processId})` : `PID: ${processId}`;
+    const processInfo = processName
+      ? (processId ? `${processName} (PID: ${processId})` : processName)
+      : `PID: ${processId}`;
 
     if (confirm(`⚠️ WARNING: Terminate process ${processInfo}?\n\nThis action cannot be undone and may cause system instability if the process is critical.`)) {
-      console.log('Terminating process:', processId);
+      console.log('Terminating process:', processInfo);
       window.alert('Process termination request sent. The process will be stopped immediately.');
       // TODO: Call backend API to terminate process
     }
@@ -187,5 +195,9 @@ export class AlertsComponent implements OnInit {
     } catch {
       return timestamp;
     }
+  }
+
+  trackByAlert(index: number, alert: Alert): string {
+    return alert.id;
   }
 }

@@ -110,6 +110,7 @@ def create_monitor_event(
     process_name: str,
     activity: str,
     details: Dict[str, Any],
+    process_path: Optional[str] = None,
     thread_id: Optional[int] = None,
     subject_domain_name: Optional[str] = None,
     process_creation_time: Optional[str] = None
@@ -122,6 +123,7 @@ def create_monitor_event(
         process_name: Name of the process
         activity: Activity name (e.g., "FileCreation")
         details: Activity-specific details
+        process_path: Optional full path to the process executable
         thread_id: Optional thread identifier
         subject_domain_name: Optional domain name
         process_creation_time: Optional process creation time
@@ -138,6 +140,8 @@ def create_monitor_event(
         "details": details
     }
 
+    if process_path:
+        payload_data["process_path"] = process_path
     if thread_id is not None:
         payload_data["thread_id"] = thread_id
     if subject_domain_name:
@@ -154,6 +158,7 @@ def create_alert_event(
     description: str,
     involved_process_name: str,
     involved_process_id: int,
+    involved_process_path: Optional[str] = None,
     related_events: Optional[List[Dict[str, Any]]] = None
 ) -> Event:
     """Create an alert event following the specification.
@@ -164,6 +169,7 @@ def create_alert_event(
         description: Description of the alert
         involved_process_name: Name of the involved process
         involved_process_id: Process identifier
+        involved_process_path: Optional full path to the involved process
         related_events: Optional list of related events
     """
     metadata = Metadata(
@@ -179,6 +185,9 @@ def create_alert_event(
         "involved_process_id": involved_process_id,
         "related_events": related_events or []
     }
+
+    if involved_process_path:
+        payload_data["involved_process_path"] = involved_process_path
 
     return Event(metadata, Payload(payload_data))
 

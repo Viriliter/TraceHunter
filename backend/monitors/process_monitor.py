@@ -29,6 +29,7 @@ class ProcessMonitor(BaseMonitor):
                         "parent_process_name": "explorer.exe",
                         "parent_process_id_": 1234
                     },
+                    process_path="C:\\Temp\\suspicious.exe",
                     thread_id=2000,
                     subject_domain_name=os.environ.get('COMPUTERNAME', 'UNKNOWN')
                 )

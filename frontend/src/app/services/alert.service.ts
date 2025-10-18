@@ -11,6 +11,7 @@ export class AlertService {
   private apiUrl = '/api';
   private alertsSubject = new BehaviorSubject<Alert[]>([]);
   public alerts$ = this.alertsSubject.asObservable();
+  private alertCounter = 0; // Counter to ensure unique IDs
 
   constructor(
     private http: HttpClient,
@@ -80,6 +81,9 @@ export class AlertService {
         type: alert.type || this.inferAlertType(alert.message),
         message: alert.message,
         source: alert.source || 'System',
+        process_name: alert.process_name,
+        process_id: alert.process_id,
+        process_path: alert.process_path,
         details: alert.details || this.parseDetails(alert.message)
       };
     }
@@ -91,7 +95,7 @@ export class AlertService {
     if (match) {
       const [, severity, timestamp, source, message] = match;
       return {
-        id: `alert-${Date.now()}-${Math.random()}`,
+        id: this.generateUniqueId(),
         timestamp: timestamp,
         severity: severity.toLowerCase() as any,
         type: this.inferAlertType(message),
@@ -103,13 +107,19 @@ export class AlertService {
 
     // Fallback format
     return {
-      id: `alert-${Date.now()}-${Math.random()}`,
+      id: this.generateUniqueId(),
       timestamp: new Date().toISOString(),
       severity: 'info',
       type: 'Unknown',
       message: alertStr,
       source: 'System'
     };
+  }
+
+  private generateUniqueId(): string {
+    // Combine timestamp, counter, and random number for guaranteed uniqueness
+    this.alertCounter++;
+    return `alert-${Date.now()}-${this.alertCounter}-${Math.floor(Math.random() * 10000)}`;
   }
 
   private inferAlertType(message: string): string {
@@ -126,14 +136,14 @@ export class AlertService {
 
     // Extract process info
     const pidMatch = message.match(/PID[:\s]+(\d+)/i);
-    if (pidMatch) details.processId = parseInt(pidMatch[1]);
+    if (pidMatch) details.process_id = parseInt(pidMatch[1]);
 
     const processMatch = message.match(/process[:\s]+([^\s,]+)/i);
-    if (processMatch) details.processName = processMatch[1];
+    if (processMatch) details.process_name = processMatch[1];
 
     // Extract file paths
     const pathMatch = message.match(/(?:path|file)[:\s]+([^\s,]+)/i);
-    if (pathMatch) details.filePath = pathMatch[1];
+    if (pathMatch) details.file_path = pathMatch[1];
 
     return details;
   }

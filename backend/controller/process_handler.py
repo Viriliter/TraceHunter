@@ -5,8 +5,6 @@ from typing import Optional, Deque
 import psutil
 
 from backend.core.event import Event, EventType
-from backend.core.messages import MessageType
-
 from backend.core.session_manager import SessionManager
 
 
@@ -205,19 +203,19 @@ class ProcessEvaluator:
 
         # Additional evaluation criteria can be added here
 
-        # Attach the score as metadata to the profile
-        metadata = Event(
-            event_type=EventType.INFO,
-            message_type=MessageType.PROCESS_EVALUATION,
-            payload={"score": score.get_score()}
-        )
-        profile_with_metadata = ProcessMetadata(
-            pid=process_metadata.get_pid(),
-            ppid=process_metadata.get_ppid(),
-            image_path=process_metadata.get_image_path(),
-            session_id=process_metadata.get_session_id(),
-            timestamp=process_metadata.get_timestamp(),
-            event=metadata
-        )
-
-        return profile_with_metadata
+        # FIXME Attach the score as metadata to the profile
+        #metadata = Event(
+        #    event_type=EventType.INFO,
+        #    message_type=MessageType.PROCESS_EVALUATION,
+        #    payload={"score": score.get_score()}
+        #)
+        #profile_with_metadata = ProcessMetadata(
+        #    pid=process_metadata.get_pid(),
+        #    ppid=process_metadata.get_ppid(),
+        #    image_path=process_metadata.get_image_path(),
+        #    session_id=process_metadata.get_session_id(),
+        #    timestamp=process_metadata.get_timestamp(),
+        #    event=metadata
+        #)
+        #
+        #return profile_with_metadata

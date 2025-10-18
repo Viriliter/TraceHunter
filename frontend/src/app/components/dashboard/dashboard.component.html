@@ -15,7 +15,7 @@
           </svg>
         </div>
         <div class="stat-content">
-          <div class="stat-value">{{ stats?.totalAlerts || 0 }}</div>
+          <div class="stat-value">{{ stats?.total_alerts || 0 }}</div>
           <div class="stat-label">Total Alerts</div>
         </div>
       </div>
@@ -28,7 +28,7 @@
           </svg>
         </div>
         <div class="stat-content">
-          <div class="stat-value">{{ stats?.criticalAlerts || 0 }}</div>
+          <div class="stat-value">{{ stats?.critical_alerts || 0 }}</div>
           <div class="stat-label">Critical Alerts</div>
         </div>
       </div>
@@ -41,7 +41,7 @@
           </svg>
         </div>
         <div class="stat-content">
-          <div class="stat-value">{{ stats?.activeMonitors || 0 }}</div>
+          <div class="stat-value">{{ stats?.active_monitors || 0 }}</div>
           <div class="stat-label">Active Monitors</div>
         </div>
       </div>
@@ -54,7 +54,7 @@
           </svg>
         </div>
         <div class="stat-content">
-          <div class="stat-value">{{ stats?.threatsBlocked || 0 }}</div>
+          <div class="stat-value">{{ stats?.threats_blocked || 0 }}</div>
           <div class="stat-label">Threats Blocked</div>
         </div>
       </div>
@@ -75,11 +75,11 @@
             <div class="monitor-stats">
               <div class="monitor-stat">
                 <span class="stat-label">Events</span>
-                <span class="stat-value">{{ monitor.eventsProcessed }}</span>
+                <span class="stat-value">{{ monitor.events_processed }}</span>
               </div>
               <div class="monitor-stat">
                 <span class="stat-label">Last Update</span>
-                <span class="stat-value">{{ formatTime(monitor.lastUpdate) }}</span>
+                <span class="stat-value">{{ formatTime(monitor.last_update) }}</span>
               </div>
             </div>
           </div>

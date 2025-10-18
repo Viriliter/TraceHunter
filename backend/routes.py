@@ -6,6 +6,7 @@ from backend.core.channel import Channel
 from backend.core.event import EventType
 from backend.core.message_broker import MessageBroker
 import json
+from datetime import datetime
 
 # Create blueprint
 main_bp = Blueprint("main", __name__)
@@ -33,10 +34,10 @@ def get_monitors():
 def get_stats():
     """Return system statistics"""
     stats = {
-        "totalAlerts": len(alerts_store),
-        "criticalAlerts": sum(1 for a in alerts_store if a.get("severity", "").lower() in ["critical", "high"]),
-        "activeMonitors": sum(1 for m in monitor_stats.values() if m.get("status") == "active"),
-        "threatsBlocked": len([a for a in alerts_store if "blocked" in str(a).lower()])
+        "total_alerts": len(alerts_store),
+        "critical_alerts": sum(1 for a in alerts_store if a.get("severity", "").lower() in ["critical", "high"]),
+        "active_monitors": sum(1 for m in monitor_stats.values() if m.get("status") == "active"),
+        "threats_blocked": len([a for a in alerts_store if "blocked" in str(a).lower()])
     }
     return jsonify(stats)
 
@@ -59,11 +60,15 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
     import threading
     import asyncio
 
+    alert_counter = 0  # Counter for unique IDs
+
     def update_alerts():
+        nonlocal alert_counter
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
 
         async def listen_alerts():
+            nonlocal alert_counter
             async for event in broker.subscribe(Channel.MONITOR):
                 event_type = event.get_type()
                 payload = event.get_payload()
@@ -72,10 +77,14 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
 
                 # Handle different event types
                 if event_type == EventType.ALERT:
+                    # Generate truly unique ID
+                    alert_counter += 1
+                    unique_id = f"{int(datetime.now().timestamp() * 1000)}-{alert_counter}"
+
                     # Parse alert from new event payload structure
                     alert_obj = {
-                        "id": len(alerts_store) + 1,
-                        "alert_id": payload.get("alert_id", f"alert-{len(alerts_store) + 1}"),
+                        "id": unique_id,
+                        "alert_id": payload.get("alert_id", f"alert-{alert_counter}"),
                         "type": "Security Alert",
                         "severity": payload.get("severity", "Medium"),
                         "message": payload.get("description", str(event)),
@@ -83,9 +92,9 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
                         "source": provider,
                         "process_name": payload.get("involved_process_name", "Unknown"),
                         "process_id": payload.get("involved_process_id"),
+                        "process_path": payload.get("involved_process_path"),
                         "details": {
-                            "related_events": payload.get("related_events", []),
-                            "event_id": metadata.event_id
+                            "related_events": payload.get("related_events", [])
                         }
                     }
 
@@ -117,15 +126,15 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
                         monitor_data = {
                             "name": monitor_name,
                             "status": details.get("status", "active"),
-                            "eventsProcessed": details.get("events_processed", 0),
-                            "lastUpdate": details.get("last_update", metadata.timestamp)
+                            "events_processed": details.get("events_processed", 0),
+                            "last_update": details.get("last_update", metadata.timestamp)
                         }
 
                         monitor_stats[monitor_name] = monitor_data
 
                         # Emit monitor status update
                         socketio.emit('monitor_update', monitor_data, namespace='/')
-                        LogManager().trace(f"Monitor update emitted via WebSocket: {monitor_name} - {monitor_data['eventsProcessed']} events")
+                        LogManager().trace(f"Monitor update emitted via WebSocket: {monitor_name} - {monitor_data['events_processed']} events")
 
                 elif event_type == EventType.MONITOR:
                     # Handle MONITOR events - could be displayed in a monitoring dashboard

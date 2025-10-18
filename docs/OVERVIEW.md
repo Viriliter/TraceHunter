@@ -39,8 +39,8 @@ Example Event:
 	"event_id": "xxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
 	"event_type": ... EventType ...,
 	"provider": ... ProviderName ...,
-	"schema_version": "v1,
-	"timestamp": "2025-10-18T11:31:51.9754898Z",
+	"schema_version": "v1",
+	"timestamp": "2025-10-18T11:31:51.9754898Z"
   }, 
   "payload": {
     ... specific event payload ...
@@ -77,15 +77,16 @@ Example Monitor Event:
   "metadata": {
 	"event_id": "xxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
 	"event_type": "MONITOR",
-	"provider": ... ProviderName ...
-	"schema_version": "v1,
-	"timestamp": "2025-10-18T11:31:51.9754898Z",
+	"provider": ... ProviderName ...,
+	"schema_version": "v1",
+	"timestamp": "2025-10-18T11:31:51.9754898Z"
   }, 
   "payload": {
     "process_id": 1384,
 	"thread_id": 1508,
 	"subject_domain_name": "DESKTOP-XXXXXX",
 	"process_name": "malware.exe",
+    "process_path": "C:\malware.exe",
 	"process_creation_time": "2025-10-18T11:28:50.9653716Z",
 	"activity": ... Activity Name ...,
 	"details": {
@@ -118,17 +119,18 @@ Example `FileCreation` activity provided by `FilesystemMonitor`:
   "metadata": {
 	"event_id": "56cc5f8a-1d29-4e11-b7ff-24adbe004cd1",
 	"event_type": "MONITOR",
-	"provider": "FilesystemMonitor"
-	"schema_version": "v1,
-	"timestamp": "2025-10-18T11:31:51.9754898Z",
+	"provider": "FilesystemMonitor",
+	"schema_version": "v1",
+	"timestamp": "2025-10-18T11:31:51.9754898Z"
   }, 
   "payload": {
     "process_id": 1384,
 	"thread_id": 1508,
 	"subject_domain_name": "DESKTOP-XXXXXX",
 	"process_name": "malware.exe",
+    "process_path": "C:\malware.exe",
 	"process_creation_time": "2025-10-18T11:28:50.9653716Z",
-	"activity": "FileCreation"
+	"activity": "FileCreation",
 	"details": {
 	  "file_path": "C:\Users\User\Documents\important_file.txt"
 	  "file_size": 2048
@@ -347,6 +349,7 @@ Example Alert Event:
     "description": "Ransomware activity detected involving process malware.exe",
     "involved_process_name": "malware.exe",
     "involved_process_id": 1384,
+    "involved_process_path": "C:\malware.exe",
     "related_events": [
     {
       ... event details ...

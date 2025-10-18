@@ -96,6 +96,7 @@ class TestMonitor(BaseMonitor):
         severity = random.choice(self.SEVERITIES)
         process_name = random.choice(self.PROCESSES)
         process_id = random.randint(1000, 9999)
+        process_path = f"C:\\Temp\\{process_name}"
 
         # Fill template with random data
         message = template.format(
@@ -116,6 +117,7 @@ class TestMonitor(BaseMonitor):
                 "file_size": random.randint(1024, 1048576),
                 "entropy": round(random.uniform(6.0, 8.0), 2)
             },
+            process_path=process_path,
             subject_domain_name=os.environ.get('COMPUTERNAME', 'UNKNOWN')
         )
 
@@ -128,6 +130,7 @@ class TestMonitor(BaseMonitor):
             description=message,
             involved_process_name=process_name,
             involved_process_id=process_id,
+            involved_process_path=process_path,
             related_events=[monitor_event.to_dict()]
         )
 

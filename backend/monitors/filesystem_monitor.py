@@ -60,6 +60,7 @@ class FilesystemMonitor(BaseMonitor):
                         "file_size": 2048,
                         "entropy": 7.5
                     },
+                    process_path="C:\\Windows\\System32\\test_process.exe",
                     thread_id=1508,
                     subject_domain_name=os.environ.get('COMPUTERNAME', 'UNKNOWN')
                 )
