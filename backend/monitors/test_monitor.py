@@ -4,10 +4,10 @@ Generates random alerts and monitor updates to test real-time frontend updates
 """
 import asyncio
 import random
+import os
 from datetime import datetime
 from backend.monitors.base_monitor import BaseMonitor
-from backend.core.event import Event, EventType
-from backend.core.messages import MessageType
+from backend.core.event import create_monitor_event, create_alert_event
 from backend.core.channel import Channel
 from backend.core.message_broker import MessageBroker
 from backend.utils.logging import LogManager
@@ -60,7 +60,7 @@ class TestMonitor(BaseMonitor):
         "E:\\Data"
     ]
 
-    SEVERITIES = ["critical", "high", "medium", "low", "info"]
+    SEVERITIES = ["Critical", "High", "Medium", "Low"]
 
     def __init__(self, broker: MessageBroker):
         super().__init__(broker)
@@ -94,34 +94,45 @@ class TestMonitor(BaseMonitor):
         # Choose random alert template and fill it
         template = random.choice(self.ALERT_TEMPLATES)
         severity = random.choice(self.SEVERITIES)
+        process_name = random.choice(self.PROCESSES)
+        process_id = random.randint(1000, 9999)
 
         # Fill template with random data
         message = template.format(
             filename=random.choice(self.FILENAMES),
-            process=random.choice(self.PROCESSES),
+            process=process_name,
             directory=random.choice(self.DIRECTORIES),
             count=random.randint(10, 500)
         )
 
+        # Create monitor event first
+        monitor_event = create_monitor_event(
+            provider="FilesystemMonitor",
+            process_id=process_id,
+            process_name=process_name,
+            activity="FileCreation",
+            details={
+                "file_path": f"{random.choice(self.DIRECTORIES)}\\{random.choice(self.FILENAMES)}",
+                "file_size": random.randint(1024, 1048576),
+                "entropy": round(random.uniform(6.0, 8.0), 2)
+            },
+            subject_domain_name=os.environ.get('COMPUTERNAME', 'UNKNOWN')
+        )
+
+        await self._broker.publish(Channel.MONITOR, monitor_event)
+
         # Create alert event
-        event = Event(
-            event_type=EventType.ALERT,
-            message_type=MessageType.SUSPICIOUS_FILE_ENCRYPTION,
-            payload={
-                "severity": severity,
-                "message": message,
-                "source": self.task_name,
-                "timestamp": datetime.now().isoformat(),
-                "details": {
-                    "processName": random.choice(self.PROCESSES),
-                    "processId": random.randint(1000, 9999),
-                    "filePath": f"{random.choice(self.DIRECTORIES)}\\{random.choice(self.FILENAMES)}"
-                }
-            }
+        alert_event = create_alert_event(
+            alert_id=f"alert-{self.alert_count:06d}",
+            severity=severity,
+            description=message,
+            involved_process_name=process_name,
+            involved_process_id=process_id,
+            related_events=[monitor_event.to_dict()]
         )
 
         # Publish to message broker
-        await self._broker.publish(Channel.MONITOR, event)
+        await self._broker.publish(Channel.MONITOR, alert_event)
 
         LogManager.get().info(
             f"Test alert #{self.alert_count} generated: [{severity.upper()}] {message}",
@@ -130,14 +141,16 @@ class TestMonitor(BaseMonitor):
 
     async def _send_status_update(self):
         """Send monitor status update"""
-        event = Event(
-            event_type=EventType.METRIC,
-            message_type=MessageType.UNKNOWN,
-            payload={
+        from backend.core.event import create_system_event
+
+        event = create_system_event(
+            provider=self.task_name,
+            event_type_detail="MonitorStatus",
+            details={
                 "monitor": self.task_name,
                 "status": "active",
-                "eventsProcessed": self.alert_count,
-                "lastUpdate": datetime.now().isoformat()
+                "events_processed": self.alert_count,
+                "last_update": datetime.now().isoformat()
             }
         )
 
@@ -147,4 +160,3 @@ class TestMonitor(BaseMonitor):
             f"Status update sent - Events processed: {self.alert_count}",
             source=self.task_name
         )
-

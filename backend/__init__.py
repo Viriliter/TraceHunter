@@ -18,7 +18,6 @@ from backend.controller.monitor_handler import MonitorHandler
 
 from backend.monitors.filesystem_monitor import FilesystemMonitor
 from backend.monitors.io_monitor import IOMonitor
-from backend.monitors.entropy_monitor import EntropyMonitor
 from backend.monitors.test_monitor import TestMonitor
 from backend.monitors.performance_monitor import PerformanceMonitor
 
@@ -55,7 +54,6 @@ def run_async_tasks():
     TASK_MANAGER.add(IOMonitor(BROKER))
     TASK_MANAGER.add(TestMonitor(BROKER))
     TASK_MANAGER.add(PerformanceMonitor(BROKER))
-    #TASK_MANAGER.add(EntropyMonitor(BROKER))
     #TASK_MANAGER.add(RegistryMonitor(BROKER))
 
     TASK_MANAGER.run_forever()

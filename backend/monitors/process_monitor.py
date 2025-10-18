@@ -1,10 +1,10 @@
 import asyncio
 import random
+import os
 
 from backend.utils.logging import LogManager
 from backend.core.channel import Channel
-from backend.core.event import Event, EventType, Payload
-from backend.core.messages import MessageType
+from backend.core.event import create_monitor_event
 from backend.monitors.base_monitor import BaseMonitor
 
 
@@ -17,7 +17,19 @@ class ProcessMonitor(BaseMonitor):
         while True:
             await asyncio.sleep(0.1)
             if random.random() < 0.3:
-                await self._broker.publish(Channel.MONITOR,
-                                     Event(EventType.ALERT,
-                                           MessageType.SUSPICIOUS_FILE_ENCRYPTION,
-                                           Payload("High file encryption activity detected")))
+                # Example: ProcessCreation activity
+                event = create_monitor_event(
+                    provider="ProcessMonitor",
+                    process_id=4567,
+                    process_name="suspicious.exe",
+                    activity="ProcessCreation",
+                    details={
+                        "process_name": "suspicious.exe",
+                        "process_id_": 4567,
+                        "parent_process_name": "explorer.exe",
+                        "parent_process_id_": 1234
+                    },
+                    thread_id=2000,
+                    subject_domain_name=os.environ.get('COMPUTERNAME', 'UNKNOWN')
+                )
+                await self._broker.publish(Channel.MONITOR, event)

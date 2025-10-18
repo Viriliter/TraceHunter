@@ -5,8 +5,7 @@ from datetime import datetime, timezone
 
 from backend.utils.logging import LogManager
 from backend.core.channel import Channel
-from backend.core.event import Event, EventType, Payload
-from backend.core.messages import MessageType
+from backend.core.event import create_system_event
 from backend.monitors.base_monitor import BaseMonitor
 
 
@@ -29,15 +28,14 @@ class PerformanceMonitor(BaseMonitor):
             try:
                 performance_data = await self._collect_performance_data()
 
-                # Publish performance data to the message broker
-                await self._broker.publish(
-                    Channel.MONITOR,
-                    Event(
-                        EventType.METRIC,
-                        MessageType.SYSTEM_PERFORMANCE,
-                        Payload(performance_data)
-                    )
+                # Publish performance data as SYSTEM event
+                event = create_system_event(
+                    provider=self.task_name,
+                    event_type_detail="PerformanceMetrics",
+                    details=performance_data
                 )
+
+                await self._broker.publish(Channel.MONITOR, event)
 
                 LogManager.get().trace(
                     f"Performance metrics published - CPU: {performance_data['cpu']['usage']:.1f}%, "

@@ -34,7 +34,7 @@ def get_stats():
     """Return system statistics"""
     stats = {
         "totalAlerts": len(alerts_store),
-        "criticalAlerts": sum(1 for a in alerts_store if "critical" in str(a).lower()),
+        "criticalAlerts": sum(1 for a in alerts_store if a.get("severity", "").lower() in ["critical", "high"]),
         "activeMonitors": sum(1 for m in monitor_stats.values() if m.get("status") == "active"),
         "threatsBlocked": len([a for a in alerts_store if "blocked" in str(a).lower()])
     }
@@ -66,25 +66,27 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
         async def listen_alerts():
             async for event in broker.subscribe(Channel.MONITOR):
                 event_type = event.get_type()
-
-                # Parse event details
-                try:
-                    details_str = event.get_details()
-                    details = json.loads(details_str) if details_str else {}
-                except (json.JSONDecodeError, TypeError):
-                    details = {}
+                payload = event.get_payload()
+                provider = event.get_provider()
+                metadata = event.metadata
 
                 # Handle different event types
                 if event_type == EventType.ALERT:
-                    # Parse alert from event payload
+                    # Parse alert from new event payload structure
                     alert_obj = {
                         "id": len(alerts_store) + 1,
-                        "type": details.get("type", "Security Alert"),
-                        "severity": details.get("severity", "medium"),
-                        "message": details.get("message", str(event)),
-                        "timestamp": details.get("timestamp"),
-                        "source": details.get("source", "System"),
-                        "details": details.get("details", {})
+                        "alert_id": payload.get("alert_id", f"alert-{len(alerts_store) + 1}"),
+                        "type": "Security Alert",
+                        "severity": payload.get("severity", "Medium"),
+                        "message": payload.get("description", str(event)),
+                        "timestamp": metadata.timestamp,
+                        "source": provider,
+                        "process_name": payload.get("involved_process_name", "Unknown"),
+                        "process_id": payload.get("involved_process_id"),
+                        "details": {
+                            "related_events": payload.get("related_events", []),
+                            "event_id": metadata.event_id
+                        }
                     }
 
                     alerts_store.append(alert_obj)
@@ -95,25 +97,28 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
                     socketio.emit('new_alert', alert_obj, namespace='/')
                     LogManager().trace(f"Alert emitted via WebSocket: [{alert_obj['severity']}] {alert_obj['message']}")
 
-                elif event_type == EventType.METRIC:
-                    # Check if this is a system performance update
-                    message_type = event.get_message()
+                elif event_type == EventType.SYSTEM:
+                    # Handle SYSTEM events (performance metrics, monitor status)
+                    event_detail = payload.get("event_detail", "")
+                    details = payload.get("details", {})
 
-                    if str(message_type) == "system_performance":
+                    if event_detail == "PerformanceMetrics":
                         # System performance update
                         global performance_data
                         performance_data = details
 
                         # Emit performance data to all connected clients
                         socketio.emit('performance_update', performance_data, namespace='/')
-                    else:
+                        LogManager().trace(f"Performance update emitted via WebSocket")
+
+                    elif event_detail == "MonitorStatus":
                         # Monitor status update
                         monitor_name = details.get("monitor", "Unknown")
                         monitor_data = {
                             "name": monitor_name,
                             "status": details.get("status", "active"),
-                            "eventsProcessed": details.get("eventsProcessed", 0),
-                            "lastUpdate": details.get("lastUpdate")
+                            "eventsProcessed": details.get("events_processed", 0),
+                            "lastUpdate": details.get("last_update", metadata.timestamp)
                         }
 
                         monitor_stats[monitor_name] = monitor_data
@@ -121,6 +126,24 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
                         # Emit monitor status update
                         socketio.emit('monitor_update', monitor_data, namespace='/')
                         LogManager().trace(f"Monitor update emitted via WebSocket: {monitor_name} - {monitor_data['eventsProcessed']} events")
+
+                elif event_type == EventType.MONITOR:
+                    # Handle MONITOR events - could be displayed in a monitoring dashboard
+                    activity = payload.get("activity", "Unknown")
+                    process_name = payload.get("process_name", "Unknown")
+
+                    # Optionally emit monitor events to frontend for real-time monitoring
+                    monitor_event_obj = {
+                        "provider": provider,
+                        "activity": activity,
+                        "process_name": process_name,
+                        "process_id": payload.get("process_id"),
+                        "timestamp": metadata.timestamp,
+                        "details": payload.get("details", {})
+                    }
+
+                    socketio.emit('monitor_event', monitor_event_obj, namespace='/')
+                    LogManager().trace(f"Monitor event: {provider} - {activity} from {process_name}")
 
         loop.run_until_complete(listen_alerts())
 

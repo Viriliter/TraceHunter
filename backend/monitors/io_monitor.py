@@ -1,11 +1,11 @@
 # monitors/io_monitor.py
 import asyncio
 import random
+import os
 
 from backend.utils.logging import LogManager
 from backend.core.channel import Channel
-from backend.core.event import Event, EventType, Payload
-from backend.core.messages import MessageType
+from backend.core.event import create_monitor_event
 from backend.monitors.base_monitor import BaseMonitor
 
 class IOMonitor(BaseMonitor):
@@ -14,10 +14,37 @@ class IOMonitor(BaseMonitor):
     async def run(self) -> None:
         LogManager.get().info("Started", source=self.task_name)
         while True:
-            io_rate = random.randint(20, 200)
-            if (io_rate > 150):
-                await self._broker.publish(Channel.MONITOR,
-                                     Event(EventType.ALERT,
-                                           MessageType.HIGH_IO_USAGE,
-                                           Payload(f"High I/O usage detected: {io_rate} MB/s")))
+            cpu_usage = random.uniform(50.0, 100.0)
+            disk_read = random.randint(1000000, 20000000)
+            disk_write = random.randint(1000000, 30000000)
+
+            if cpu_usage > 90.0:
+                # Example: HighCPUUtilization activity
+                event = create_monitor_event(
+                    provider="IOMonitor",
+                    process_id=5555,
+                    process_name="heavy_process.exe",
+                    activity="HighCPUUtilization",
+                    details={
+                        "cpu_usage_percent": round(cpu_usage, 2)
+                    },
+                    subject_domain_name=os.environ.get('COMPUTERNAME', 'UNKNOWN')
+                )
+                await self._broker.publish(Channel.MONITOR, event)
+
+            if disk_write > 20000000:
+                # Example: HighDiskIO activity
+                event = create_monitor_event(
+                    provider="IOMonitor",
+                    process_id=5555,
+                    process_name="heavy_process.exe",
+                    activity="HighDiskIO",
+                    details={
+                        "disk_read_bytes_per_sec": disk_read,
+                        "disk_write_bytes_per_sec": disk_write
+                    },
+                    subject_domain_name=os.environ.get('COMPUTERNAME', 'UNKNOWN')
+                )
+                await self._broker.publish(Channel.MONITOR, event)
+
             await asyncio.sleep(5)

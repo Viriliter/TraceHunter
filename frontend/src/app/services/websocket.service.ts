@@ -12,6 +12,7 @@ export class WebsocketService {
   // Subjects for different event types
   private newAlert$ = new Subject<any>();
   private monitorUpdate$ = new Subject<any>();
+  private monitorEvent$ = new Subject<any>();
   private initialAlerts$ = new Subject<any[]>();
   private initialMonitors$ = new Subject<any[]>();
   private performanceUpdate$ = new Subject<any>();
@@ -45,19 +46,28 @@ export class WebsocketService {
 
     // Alert events
     this.socket.on('new_alert', (alert: any) => {
+      console.log('🚨 New alert received:', alert);
       this.newAlert$.next(alert);
     });
 
     this.socket.on('initial_alerts', (alerts: any[]) => {
+      console.log('📋 Initial alerts loaded:', alerts.length);
       this.initialAlerts$.next(alerts);
     });
 
     // Monitor events
     this.socket.on('monitor_update', (monitor: any) => {
+      console.log('📊 Monitor update:', monitor.name);
       this.monitorUpdate$.next(monitor);
     });
 
+    this.socket.on('monitor_event', (event: any) => {
+      console.log('🔍 Monitor event:', event.provider, '-', event.activity);
+      this.monitorEvent$.next(event);
+    });
+
     this.socket.on('initial_monitors', (monitors: any[]) => {
+      console.log('📋 Initial monitors loaded:', monitors.length);
       this.initialMonitors$.next(monitors);
     });
 
@@ -87,6 +97,10 @@ export class WebsocketService {
 
   get monitorUpdates(): Observable<any> {
     return this.monitorUpdate$.asObservable();
+  }
+
+  get monitorEvents(): Observable<any> {
+    return this.monitorEvent$.asObservable();
   }
 
   get initialAlerts(): Observable<any[]> {
