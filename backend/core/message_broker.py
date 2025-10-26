@@ -1,5 +1,7 @@
 import redis.asyncio as redis
 import json
+import asyncio
+from typing import Optional
 
 from backend.utils.logging import LogManager
 from backend.core.channel import Channel
@@ -11,11 +13,16 @@ class MessageBroker:
         self.host = host
         self.port = port
         self.redis = None
+        self._event_loop: Optional[asyncio.AbstractEventLoop] = None
 
     async def _get_redis(self):
         if not self.redis:
             self.redis = redis.Redis(host=self.host, port=self.port, decode_responses=True)
         return self.redis
+
+    def set_event_loop(self, loop: asyncio.AbstractEventLoop):
+        """Set the event loop for sync publish operations"""
+        self._event_loop = loop
 
     async def publish(self, channel: Channel, event: Event):
         try:
@@ -32,6 +39,32 @@ class MessageBroker:
             await redis_client.publish(str(channel), event_data)
         except Exception as e:
             LogManager.get().error(f"Error publishing to {channel}: {e}", source="MessageBroker")
+
+    def publish_sync(self, channel: Channel, event: Event):
+        """
+        Publish an event from synchronous context (e.g., callbacks).
+        This is thread-safe and can be called from non-async code.
+
+        Args:
+            channel: The channel to publish to
+            event: The event to publish
+
+        Note: set_event_loop() must be called before using this method
+        """
+        if not self._event_loop or self._event_loop.is_closed():
+            LogManager.get().error(
+                "Event loop not set or closed. Call set_event_loop() first.",
+                source="MessageBroker"
+            )
+            return
+
+        try:
+            asyncio.run_coroutine_threadsafe(
+                self.publish(channel, event),
+                self._event_loop
+            )
+        except Exception as e:
+            LogManager.get().error(f"Error publishing sync to {channel}: {e}", source="MessageBroker")
 
     async def subscribe(self, channel: Channel):
         redis_client = await self._get_redis()

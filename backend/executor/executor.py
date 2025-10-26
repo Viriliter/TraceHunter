@@ -10,7 +10,7 @@ from backend.core.event import Event, EventType
 class Executor(BaseTask):
     task_name = "Executor"
 
-    async def run(self) -> None:
+    async def _run_impl(self) -> None:
         LogManager.get().info(f"Waiting for actions...", source=self.task_name)
 
         async for event in self._broker.subscribe(Channel.ANALYSIS):
@@ -26,10 +26,12 @@ class Executor(BaseTask):
             if evt_type == EventType.SYSTEM:
                 await self._handle_system_action(event)
             # Handle ALERT events (for automated responses)
-            elif evt_type == EventType.ALERT:
                 await self._handle_alert_response(event)
             else:
                 LogManager.get().debug(f"Ignored event type {evt_type}: {event}", source=self.task_name)
+
+    async def cleanup(self) -> None:
+        pass
 
     async def _handle_system_action(self, event: Event):
         """Handle SYSTEM events that contain action requests."""

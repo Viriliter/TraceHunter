@@ -11,11 +11,15 @@ from backend.monitors.base_monitor import BaseMonitor
 class ProcessMonitor(BaseMonitor):
     task_name = "ProcessMonitor"
 
-    async def run(self) -> None:
+    async def _run_impl(self) -> None:
         LogManager.get().info("Started", source=self.task_name)
 
-        while True:
-            await asyncio.sleep(0.1)
+        while self.should_continue():
+            await asyncio.sleep(1)
+
+            if not self.should_continue():
+                break
+
             if random.random() < 0.3:
                 # Example: ProcessCreation activity
                 event = create_monitor_event(
@@ -34,3 +38,6 @@ class ProcessMonitor(BaseMonitor):
                     subject_domain_name=os.environ.get('COMPUTERNAME', 'UNKNOWN')
                 )
                 await self._broker.publish(Channel.MONITOR, event)
+
+    async def cleanup(self) -> None:
+        pass

@@ -3,9 +3,14 @@ import sys
 from enum import Enum
 import time
 import functools
-from typing import Optional
+from pathlib import Path
+import psutil
+import subprocess
+import re
 
-from backend.core.exceptions import PrivilegeElevationError, LOG_EXCEPTION, THROW_EXCEPTION, UnknownOSPlatformError
+import pywintrace
+
+from backend.core.exceptions import *
 
 
 class OS_PLATFORM(Enum):
@@ -47,3 +52,74 @@ def ENSURE_ADMIN_PRIVILEGES() -> None:
         return
     else:
         THROW_EXCEPTION(PrivilegeElevationError("Process is not running with admin privileges"))
+
+def resolve_provider(provider_name: str) -> pywintrace.GUID:
+    result = subprocess.run(
+        ["logman", "query", "providers", provider_name],
+        capture_output=True, text=True
+    )
+    match = re.search(r"\{[0-9A-Fa-f\-]+\}", result.stdout, re.IGNORECASE)
+    return pywintrace.GUID(f"{match.group(0).upper()}") if match else None
+
+def create_provider(provider_name: str, any_keywords=0x10, level=5) -> Optional[pywintrace.ProviderInfo]:
+    guid = resolve_provider(provider_name)
+    if guid is None:
+        THROW_EXCEPTION(ProviderResolutionError(f"ETW provider '{provider_name}' not found"))
+    return pywintrace.ProviderInfo(name=provider_name, guid=guid, any_keywords=any_keywords, level=level)
+
+def query_dos_device(drive_letter: str) -> Optional[str]:
+    buffer = ctypes.create_unicode_buffer(1024)
+    result = ctypes.windll.kernel32.QueryDosDeviceW(f"{drive_letter}:", buffer, 1024)
+    if result != 0:
+        return buffer.value
+    return None
+
+def nt_to_dos_path(nt_path: str) -> str:
+    for drive in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+        device_path = query_dos_device(drive)
+        if device_path and nt_path.startswith(device_path):
+            return nt_path.replace(device_path, f"{drive}:")
+    return nt_path
+
+def resolve_process_name(pid: int) -> str:
+    try:
+        return psutil.Process(pid).name()
+    except Exception as e:
+        LogManager.get().trace(f"Could not resolve process name for PID {pid}: {e}", source="Utility")
+        return "Unknown"
+
+def resolve_process_path(pid: int) -> str | None:
+    try:
+        p = psutil.Process(pid)
+        path = p.exe()
+        if not path:
+            LogManager.get().trace(f"Could not resolve path for PID {pid}: Empty Path", source="Utility")
+        return path
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        LogManager.get().trace(f"Could not resolve path for PID {pid}: {e}", source="Utility")
+        return None
+
+def is_user_folder(path: str) -> bool:
+    return path.lower().startswith("c:\\users\\")
+
+def get_file_size(path: str) -> Optional[int]:
+    try:
+        p = Path(path).expanduser()
+        if not p.exists():
+            LogManager.get().trace(f"Could not resolve file size {path}: Not Exist", source="Utility")
+            return None
+
+        # stat() reads file metadata (size) without reading the file contents
+        stat = p.stat()
+        return stat.st_size
+
+    except PermissionError:
+        LogManager.get().trace(f"Could not resolve file size {path}: PermissionError", source="Utility")
+        return None
+    except FileNotFoundError:
+        # should be covered by exists(), but handle just in case
+        LogManager.get().trace(f"Could not resolve file size {path}: FileNotFoundError", source="Utility")
+        return None
+    except Exception as e:
+        LogManager.get().trace(f"Could not resolve file size {path}: {e}", source="Utility")
+        return None

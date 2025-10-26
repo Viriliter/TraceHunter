@@ -65,16 +65,19 @@ class TestMonitor(BaseMonitor):
     def __init__(self, broker: MessageBroker):
         super().__init__(broker)
         self.alert_count = 0
-        self.is_running = True
 
-    async def run(self):
+    async def _run_impl(self):
         """Main monitor loop - generates dummy notifications"""
         LogManager.get().info(f"{self.task_name} started - Generating test notifications", source=self.task_name)
 
         try:
-            while self.is_running:
+            while self.should_continue():
                 # Generate a random alert every 5-15 seconds
                 await asyncio.sleep(random.randint(5, 15))
+
+                if not self.should_continue():
+                    break
+
                 await self._generate_alert()
 
                 # Send monitor status update every 10 seconds
@@ -86,6 +89,9 @@ class TestMonitor(BaseMonitor):
             raise
         except Exception as e:
             LogManager.get().error(f"{self.task_name} error: {e}", source=self.task_name)
+
+    async def cleanup(self) -> None:
+        pass
 
     async def _generate_alert(self):
         """Generate a random alert"""

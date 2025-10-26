@@ -7,7 +7,7 @@ from backend.core.event import Event, EventType, create_system_event
 class MonitorHandler(BaseTask):
     task_name = "MonitorHandler"
 
-    async def run(self) -> None:
+    async def _run_impl(self) -> None:
         LogManager.get().info("Listening monitor events...", source=self.task_name)
 
         async for event in self._broker.subscribe(Channel.MONITOR):
@@ -34,6 +34,9 @@ class MonitorHandler(BaseTask):
             # Handle USER events
             elif event_type == EventType.USER:
                 await self._handle_user_event(event)
+
+    async def cleanup(self) -> None:
+        pass
 
     async def _handle_monitor_event(self, event: Event):
         """Handle MONITOR type events from monitoring components."""

@@ -1,12 +1,9 @@
 import asyncio
-import sys
 import threading
-from asyncio import Task
-from typing import Callable, Awaitable, Optional
+from typing import Callable, Optional
 
 from backend.utils.logging import LogManager
 from backend.core.base_task import BaseTask
-from backend.core.exceptions import LOG_EXCEPTION
 
 
 class TaskManager:
@@ -30,14 +27,20 @@ class TaskManager:
 
     def add(self, task: BaseTask) -> asyncio.Task:
         """Create and store a task from a coroutine, optionally tagged with a name."""
-        async_task = self.__loop.create_task(task.run())
         task_name = task.task_name
 
         if self.__tasks.get(task_name) is not None:
             LogManager.get().warning(f"Task '{task_name}' already exists and will be ignored.", source="TaskManager")
             return self.__tasks[task_name]
 
+        # Store reference to task manager in the task object
+        task._task_manager_ref = self
+        task._async_task_ref = None
+
+        async_task = self.__loop.create_task(task.run())
+        task._async_task_ref = async_task
         self.__tasks[task_name] = async_task
+
         LogManager.get().trace(f"Task '{task_name}' added.", source="TaskManager")
         return async_task
 
@@ -58,23 +61,118 @@ class TaskManager:
 
     def shutdown(self) -> None:
         LogManager.get().info("Shutting down background services...", source="TaskManager")
-        self.cancel_all()
+        # Use graceful stop for all tasks
+        asyncio.run_coroutine_threadsafe(self.stop_all(), self.__loop)
         self.__loop.call_soon_threadsafe(self.__loop.stop)
 
     def submit_to_executor(self, executor, fn: Callable) -> None:
         executor.submit(fn, self.__tasks)
 
+    async def stop(self, name: str, timeout: float = 5.0) -> bool:
+        """Gracefully stop a task by name with timeout."""
+        async_task = self.__tasks.get(name)
+
+        if not async_task:
+            LogManager.get().warning(f"Task '{name}' not found.", source="TaskManager")
+            return False
+
+        # Get the task object from the async task
+        task_obj = None
+        for task_instance in [t for t in self.__tasks.values()]:
+            if hasattr(task_instance, 'get_coro'):
+                coro = task_instance.get_coro()
+                if hasattr(coro, 'cr_frame') and coro.cr_frame:
+                    # Try to find the BaseTask instance
+                    for var in coro.cr_frame.f_locals.values():
+                        if isinstance(var, BaseTask) and var.task_name == name:
+                            task_obj = var
+                            break
+                if task_obj:
+                    break
+
+        LogManager.get().info(f"Stopping task '{name}'...", source="TaskManager")
+
+        # Request stop if we found the task object
+        if task_obj:
+            task_obj.stop()
+
+        try:
+            # Wait for task to finish with timeout
+            await asyncio.wait_for(async_task, timeout=timeout)
+            LogManager.get().info(f"Task '{name}' stopped gracefully.", source="TaskManager")
+        except asyncio.TimeoutError:
+            LogManager.get().warning(f"Task '{name}' did not stop within {timeout}s, canceling...", source="TaskManager")
+            async_task.cancel()
+            try:
+                await async_task
+            except asyncio.CancelledError:
+                pass
+        except asyncio.CancelledError:
+            LogManager.get().info(f"Task '{name}' was cancelled.", source="TaskManager")
+        except Exception as e:
+            LogManager.get().error(f"Error stopping task '{name}': {e}", source="TaskManager")
+
+        # Cleanup task if we found it
+        if task_obj:
+            try:
+                await task_obj.cleanup()
+            except Exception as e:
+                LogManager.get().error(f"Error during cleanup of task '{name}': {e}", source="TaskManager")
+
+        # Remove from tracking - dict.pop() is NOT a coroutine, it's a regular method
+        self.__tasks.pop(name, None)
+
+        return True
+
+    def stop_sync(self, name: str, timeout: float = 5.0) -> bool:
+        """Synchronous wrapper for stop() to be called from non-async code."""
+        future = asyncio.run_coroutine_threadsafe(self.stop(name, timeout), self.__loop)
+        try:
+            return future.result(timeout=timeout + 1.0)
+        except Exception as e:
+            LogManager.get().error(f"Error in stop_sync for '{name}': {e}", source="TaskManager")
+            return False
+
+    async def restart(self, name: str, new_task: BaseTask, timeout: float = 5.0) -> Optional[asyncio.Task]:
+        """Stop an existing task and start a new one with the same name."""
+        # Stop existing task if it exists
+        if name in self.__tasks:
+            await self.stop(name, timeout)
+
+        # Reset the new task to ensure clean state
+        new_task.reset()
+
+        # Add and start the new task
+        LogManager.get().info(f"Restarting task '{name}' from scratch.", source="TaskManager")
+        return self.add(new_task)
+
     def cancel(self, name: str):
+        """Cancel a task immediately without graceful shutdown."""
         task = self.__tasks.get(name)
         if task:
             task.cancel()
+            self.__tasks.pop(name, None)
 
     def cancel_all(self):
+        """Immediately cancel all tasks without graceful shutdown."""
         for task in self.__tasks.values():
             try:
                 task.cancel()
             except Exception:
                 pass
+        self.__tasks.clear()
+
+    async def stop_all(self, timeout: float = 10.0) -> None:
+        """Gracefully stop all tasks."""
+        LogManager.get().info("Stopping all tasks...", source="TaskManager")
+
+        task_names = list(self.__tasks.keys())
+        stop_tasks = [self.stop(name, timeout) for name in task_names]
+
+        if stop_tasks:
+            await asyncio.gather(*stop_tasks, return_exceptions=True)
+
+        LogManager.get().info("All tasks stopped.", source="TaskManager")
 
     async def watchdog(self):
         while True:
@@ -87,4 +185,4 @@ class TaskManager:
                     exited_tasks.append(name)
 
             for name in exited_tasks:
-                self.__tasks.pop(name)
+                self.__tasks.pop(name, None)

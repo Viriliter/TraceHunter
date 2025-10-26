@@ -12,19 +12,19 @@ from backend.monitors.base_monitor import BaseMonitor
 class PerformanceMonitor(BaseMonitor):
     task_name = "PerformanceMonitor"
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
+    def __init__(self, broker):
+        super().__init__(broker)
         self._last_net_io = None
         self._last_disk_io = None
 
-    async def run(self) -> None:
+    async def _run_impl(self) -> None:
         LogManager.get().info("Started", source=self.task_name)
 
         # Initialize baseline readings
         self._last_net_io = psutil.net_io_counters()
         self._last_disk_io = psutil.disk_io_counters()
 
-        while True:
+        while self.should_continue():
             try:
                 performance_data = await self._collect_performance_data()
 
@@ -44,9 +44,13 @@ class PerformanceMonitor(BaseMonitor):
                 )
 
             except Exception as e:
-                LogManager.get().error(f"Error collecting performance data: {e}", source=self.task_name)
+                if self.should_continue():
+                    LogManager.get().error(f"Error collecting performance data: {e}", source=self.task_name)
 
             await asyncio.sleep(5)  # Update every 5 seconds
+
+    async def cleanup(self) -> None:
+        pass
 
     async def _collect_performance_data(self) -> dict:
         """Collect system performance metrics"""

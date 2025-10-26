@@ -52,4 +52,7 @@ class UnknownOSPlatformError(AppException):
     def __init__(self, details=None):
         super().__init__(self.__class__.__name__, details={"details": details})
 
+class ProviderResolutionError(AppException):
+    def __init__(self, details=None):
+        super().__init__(self.__class__.__name__, details={"details": details})
 
