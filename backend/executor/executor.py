@@ -13,7 +13,10 @@ class Executor(BaseTask):
     async def _run_impl(self) -> None:
         LogManager.get().info(f"Waiting for actions...", source=self.task_name)
 
-        async for event in self._broker.subscribe(Channel.ANALYSIS):
+        async for event in self._broker.subscribe(Channel.ANALYSIS, stop_check=self.is_stopped):
+            if not self.should_continue():
+                break
+
             if not isinstance(event, Event):
                 # Skip unknown payloads
                 LogManager.get().error(f"Skipping non-Event payload: {event}", source=self.task_name)

@@ -1,4 +1,3 @@
-import asyncio
 import random
 import os
 
@@ -15,7 +14,7 @@ class ProcessMonitor(BaseMonitor):
         LogManager.get().info("Started", source=self.task_name)
 
         while self.should_continue():
-            await asyncio.sleep(1)
+            await self.sleep(1)
 
             if not self.should_continue():
                 break

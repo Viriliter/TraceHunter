@@ -92,21 +92,30 @@ class BaseTask():
         """
         await self._stop_flag.wait()
 
-    async def should_continue_async(self) -> bool:
+    async def sleep(self, seconds: float) -> bool:
         """
-        Async version of should_continue() that also checks if task is being cancelled.
-        Use in async while loops for better responsiveness.
+        Interruptible sleep that can be cancelled when task is stopped.
+
+        Args:
+            seconds: Duration to sleep in seconds
+
+        Returns:
+            True if sleep completed normally, False if interrupted by stop()
+
+        Example:
+            async def _run_impl(self):
+                while self.should_continue():
+                    # Do work...
+                    if not await self.sleep(5):
+                        break  # Task was stopped during sleep
         """
-        if self._stop_flag.is_set():
+        try:
+            await asyncio.wait_for(self._stop_flag.wait(), timeout=seconds)
+            # If we get here, stop was requested
             return False
-
-        # Check if the task is being cancelled
-        if self._async_task_ref and self._async_task_ref.cancelled():
-            return False
-
-        # Allow event loop to process cancellation
-        await asyncio.sleep(0)
-        return True
+        except asyncio.TimeoutError:
+            # Timeout means sleep completed normally
+            return True
 
     @abstractmethod
     async def cleanup(self) -> None:

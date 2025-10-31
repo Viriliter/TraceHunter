@@ -66,58 +66,92 @@ class MessageBroker:
         except Exception as e:
             LogManager.get().error(f"Error publishing sync to {channel}: {e}", source="MessageBroker")
 
-    async def subscribe(self, channel: Channel):
+    async def subscribe(self, channel: Channel, stop_check=None):
+        """
+        Subscribe to a channel and yield events.
+
+        Args:
+            channel: The channel to subscribe to
+            stop_check: Optional callable that returns True if subscription should stop
+        """
         redis_client = await self._get_redis()
         pubsub = redis_client.pubsub()
         await pubsub.subscribe(str(channel))
-        async for message in pubsub.listen():
-            # message is a dict like {type, channel, data, ...}
-            if message.get('type') == 'message':
-                raw = message.get('data')
 
-                if isinstance(raw, (bytes, bytearray)):
-                    raw = raw.decode('utf-8', errors='replace')
-                if isinstance(raw, str):
-                    try:
-                        payload = json.loads(raw)
-                    except json.JSONDecodeError:
-                        # Not JSON; skip invalid message
-                        LogManager.get().warning(f"Invalid JSON in message: {raw[:100]}", source="MessageBroker")
-                        continue
-                elif isinstance(raw, dict):
-                    payload = raw
-                else:
-                    # Unknown type; skip
-                    LogManager.get().warning(f"Unknown message type: {type(raw)}", source="MessageBroker")
-                    continue
+        try:
+            while True:
+                # Check if we should stop before waiting for messages
+                if stop_check and callable(stop_check) and stop_check():
+                    LogManager.get().debug(f"Stop requested for subscription to {channel}", source="MessageBroker")
+                    break
 
-                # Deserialize event with new metadata/payload structure
                 try:
-                    metadata_dict = payload.get("metadata", {})
-                    payload_dict = payload.get("payload", {})
+                    # Get message with timeout so we can check stop_check periodically
+                    message = await asyncio.wait_for(pubsub.get_message(ignore_subscribe_messages=True), timeout=0.5)
 
-                    # Reconstruct Metadata object
-                    event_type_str = metadata_dict.get("event_type", "SYSTEM")
-                    try:
-                        event_type = EventType[event_type_str]
-                    except (KeyError, AttributeError):
-                        event_type = EventType.SYSTEM
+                    if message is None:
+                        # No message received, continue to next iteration (will check stop_check)
+                        continue
 
-                    metadata = Metadata(
-                        event_type=event_type,
-                        provider=metadata_dict.get("provider", "Unknown"),
-                        event_id=metadata_dict.get("event_id"),
-                        schema_version=metadata_dict.get("schema_version", "v1"),
-                        timestamp=metadata_dict.get("timestamp")
-                    )
+                    # Process message
+                    if message.get('type') == 'message':
+                        raw = message.get('data')
 
-                    # Create Event object
-                    event = Event(metadata, Payload(payload_dict))
-                    yield event
+                        if isinstance(raw, (bytes, bytearray)):
+                            raw = raw.decode('utf-8', errors='replace')
+                        if isinstance(raw, str):
+                            try:
+                                payload = json.loads(raw)
+                            except json.JSONDecodeError:
+                                # Not JSON; skip invalid message
+                                LogManager.get().warning(f"Invalid JSON in message: {raw[:100]}", source="MessageBroker")
+                                continue
+                        elif isinstance(raw, dict):
+                            payload = raw
+                        else:
+                            # Unknown type; skip
+                            LogManager.get().warning(f"Unknown message type: {type(raw)}", source="MessageBroker")
+                            continue
 
-                except Exception as e:
-                    LogManager.get().error(f"Error deserializing event: {e}", source="MessageBroker")
+                        # Deserialize event with new metadata/payload structure
+                        try:
+                            metadata_dict = payload.get("metadata", {})
+                            payload_dict = payload.get("payload", {})
+
+                            # Reconstruct Metadata object
+                            event_type_str = metadata_dict.get("event_type", "SYSTEM")
+                            try:
+                                event_type = EventType[event_type_str]
+                            except (KeyError, AttributeError):
+                                event_type = EventType.SYSTEM
+
+                            metadata = Metadata(
+                                event_type=event_type,
+                                provider=metadata_dict.get("provider", "Unknown"),
+                                event_id=metadata_dict.get("event_id"),
+                                schema_version=metadata_dict.get("schema_version", "v1"),
+                                timestamp=metadata_dict.get("timestamp")
+                            )
+
+                            # Create Event object
+                            event = Event(metadata, Payload(payload_dict))
+                            yield event
+
+                        except Exception as e:
+                            LogManager.get().error(f"Error deserializing event: {e}", source="MessageBroker")
+                            continue
+
+                except asyncio.TimeoutError:
+                    # Timeout reached, loop will check stop_check again
                     continue
+
+        finally:
+            # Ensure pubsub is properly closed
+            try:
+                await pubsub.unsubscribe(str(channel))
+                await pubsub.close()
+            except Exception as e:
+                LogManager.get().error(f"Error closing pubsub: {e}", source="MessageBroker")
 
     async def close(self):
         if self.redis:

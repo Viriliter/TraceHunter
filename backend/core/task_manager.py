@@ -61,9 +61,18 @@ class TaskManager:
 
     def shutdown(self) -> None:
         LogManager.get().info("Shutting down background services...", source="TaskManager")
-        # Use graceful stop for all tasks
-        asyncio.run_coroutine_threadsafe(self.stop_all(), self.__loop)
-        self.__loop.call_soon_threadsafe(self.__loop.stop)
+
+        # Create a future and wait for stop_all to complete
+        future = asyncio.run_coroutine_threadsafe(self.stop_all(), self.__loop)
+
+        try:
+            # Wait for stop_all to complete (with timeout)
+            future.result(timeout=15.0)
+        except Exception as e:
+            LogManager.get().error(f"Error during shutdown: {e}", source="TaskManager")
+        finally:
+            # Now stop the loop
+            self.__loop.call_soon_threadsafe(self.__loop.stop)
 
     def submit_to_executor(self, executor, fn: Callable) -> None:
         executor.submit(fn, self.__tasks)

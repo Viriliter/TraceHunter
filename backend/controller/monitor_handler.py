@@ -10,7 +10,10 @@ class MonitorHandler(BaseTask):
     async def _run_impl(self) -> None:
         LogManager.get().info("Listening monitor events...", source=self.task_name)
 
-        async for event in self._broker.subscribe(Channel.MONITOR):
+        async for event in self._broker.subscribe(Channel.MONITOR, stop_check=self.is_stopped):
+            if not self.should_continue():
+                break
+
             if not isinstance(event, Event):
                 continue
 

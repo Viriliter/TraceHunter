@@ -47,7 +47,8 @@ class PerformanceMonitor(BaseMonitor):
                 if self.should_continue():
                     LogManager.get().error(f"Error collecting performance data: {e}", source=self.task_name)
 
-            await asyncio.sleep(5)  # Update every 5 seconds
+            # Use interruptible sleep - exits immediately when task is stopped
+            await self.sleep(5)
 
     async def cleanup(self) -> None:
         pass
@@ -55,8 +56,7 @@ class PerformanceMonitor(BaseMonitor):
     async def _collect_performance_data(self) -> dict:
         """Collect system performance metrics"""
 
-        # CPU metrics - real-time usage
-        cpu_percent = psutil.cpu_percent(interval=1)
+        cpu_percent = psutil.cpu_percent(interval=0)
         cpu_count = psutil.cpu_count(logical=True)
         cpu_count_physical = psutil.cpu_count(logical=False)
 

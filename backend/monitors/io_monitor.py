@@ -1,5 +1,4 @@
 # monitors/io_monitor.py
-import asyncio
 import random
 import os
 
@@ -50,8 +49,7 @@ class IOMonitor(BaseMonitor):
                 )
                 await self._broker.publish(Channel.MONITOR, event)
 
-            await asyncio.sleep(5)
+            await self.sleep(5)
 
     async def cleanup(self) -> None:
         pass
-

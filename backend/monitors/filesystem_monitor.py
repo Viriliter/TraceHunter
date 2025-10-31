@@ -172,4 +172,11 @@ class FilesystemMonitor(BaseMonitor):
         await self.wait()
 
     async def cleanup(self) -> None:
-        if self.__etw_job is not None: self.__etw_job.stop()
+        if self.__etw_job is not None:
+            try:
+                self.__etw_job.stop()
+            except Exception as e:
+                # Ignore errors during ETW cleanup - session might already be closed
+                pass
+            finally:
+                self.__etw_job = None

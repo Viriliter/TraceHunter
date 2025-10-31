@@ -73,7 +73,7 @@ class TestMonitor(BaseMonitor):
         try:
             while self.should_continue():
                 # Generate a random alert every 5-15 seconds
-                await asyncio.sleep(random.randint(5, 15))
+                await self.sleep(random.randint(5, 15))
 
                 if not self.should_continue():
                     break
