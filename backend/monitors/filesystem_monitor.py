@@ -30,6 +30,9 @@ class FilesystemMonitor(BaseMonitor):
     def __init__(self, broker: MessageBroker):
         super().__init__(broker)
         self.__etw_job: Optional[pywintrace.ETW] = None
+        self.__error_count = 0
+        self.__max_errors = 100  # Stop task if we get too many errors
+        self.__stopped = False  # Track if we already stopped the task
 
     @staticmethod
     def calculate_entropy(block):
@@ -88,8 +91,27 @@ class FilesystemMonitor(BaseMonitor):
                 "process_name": proc_name,
                 "process_path": proc_path
             }
-        except Exception as e:
-            LogManager.get().error(f"Failed to resolve ETW event: {e}", source=self.task_name)
+        except Exception as err:
+            print("err:", err)
+            self.__error_count += 1
+
+            # Log error only occasionally to avoid spam
+            if self.__error_count <= 10 or self.__error_count % 50 == 0:
+                LogManager.get().error(
+                    f"Failed to resolve ETW event (error #{self.__error_count}): {type(err).__name__}: {str(err)}",
+                    source=self.task_name
+                )
+
+            # Stop task if too many errors (only once)
+            if self.__error_count >= self.__max_errors and not self.__stopped:
+                self.__stopped = True
+                LogManager.get().error(
+                    f"Too many errors ({self.__error_count}). Stopping {self.task_name} task.",
+                    source=self.task_name
+                )
+                # Stop the task gracefully
+                self.stop()
+
             return None
 
     def _callback(self, event: Tuple[int, Any]) -> None:
@@ -98,12 +120,12 @@ class FilesystemMonitor(BaseMonitor):
             return
 
         # Skip if in white list
-        for prefix in ConfigurationManager.WHITE_LIST_DIRS:
+        for prefix in ConfigurationManager.get().WHITE_LIST_DIRS:
             if resolved_event.get("file_path").startswith(prefix):
                 return
 
         # Skip if process in white list
-        if resolved_event.get("process_name") in ConfigurationManager.WHITE_LIST_PROCESSES:
+        if resolved_event.get("process_name") in ConfigurationManager.get().WHITE_LIST_PROCESSES:
             return
 
         # Print based on event ID or task name
@@ -116,8 +138,15 @@ class FilesystemMonitor(BaseMonitor):
             # Try to get file size
             file_size = get_file_size(resolved_event.get("file_path")) or -1
 
+            # Skip if process name could not be resolved (possible system process)
+            if (resolved_event.get('process_name')) is None:
+                LogManager.get().trace(f"Process name could not be resolved for PID {resolved_event.get('pid')} "
+                                       f"(Possible kernel process). Skipping event.", source=self.task_name)
+                return
+
             if resolved_event.get("descriptor").get("Id") == 10 or resolved_event.get("task_name").upper() == "NAMECREATE":
                 activity_name = self.ActivityTypes.FILE_CREATION
+                LogManager.get().trace(f"File created - {resolved_event.get("file_path")} by {resolved_event.get('process_name')} (PID: {resolved_event.get('pid')})", source=self.task_name)
             elif resolved_event.get("descriptor").get("Id") == 11 or resolved_event.get("task_name").upper() == "NAMEDELETE":
                 activity_name = self.ActivityTypes.FILE_DELETION
             else:

@@ -29,9 +29,15 @@ pip install -r requirements.txt
 
 * Run the server
 ```bash
-python3 -m app
+python .\run.py
 ```
 
+* Run the server with admin privileges (required for etw provider access on Windows)
+```bash
+.venv\Scripts\activate.ps1
+python .\run.py
+```
+* 
 * Open the browser and go to ```https://127.0.0.1:5000```
 
 * Click ```Advanced``` option, and Click into ```Proceed to 127.0.0.1 (unsafe)```.

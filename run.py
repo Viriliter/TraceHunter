@@ -9,10 +9,12 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from backend import create_app, LogManager
+from backend.core.configuration_manager import ConfigurationManager
 
-# Get connection parameters from the environment
-BACKEND_HOST = os.environ.get('BACKEND_HOST', '0.0.0.0')
-BACKEND_PORT = int(os.environ.get('BACKEND_PORT', '4100'))
+# Get connection parameters from configuration (with environment variable fallback)
+config = ConfigurationManager()
+BACKEND_HOST = config.get_backend_host()
+BACKEND_PORT = config.get_backend_port()
 
 app, socketio = create_app()
 

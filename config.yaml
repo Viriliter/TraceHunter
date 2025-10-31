@@ -1,0 +1,114 @@
+# RansomwareDetector Configuration File
+# This file controls all application-wide settings
+
+# Application Information
+application:
+  name: "RansomwareDetector"
+  version: "1.0.0"
+  environment: "development"  # development, production, testing
+
+# Network Settings
+network:
+  backend:
+    host: "0.0.0.0"  # Set to null to read from environment variable BACKEND_HOST
+    port: 4100       # Set to null to read from environment variable BACKEND_PORT
+  redis:
+    host: "localhost"
+    port: 6379
+    db: 0
+  frontend:
+    host: "localhost"
+    port: 4200
+
+# Logging Configuration
+logging:
+  level: 0
+  console:
+    enabled: true
+    level: null  # null means use global level
+  file:
+    enabled: false
+    path: "logs/application.log"
+    level: null  # null means use global level
+    max_size_mb: 10
+    backup_count: 5
+  format: "[%(levelname)-8s] [%(source)-15s] %(filename)s:%(lineno)-5s %(message)s"
+
+# Task Management
+tasks:
+  # Monitor Tasks
+  FilesystemMonitor:
+    enabled: true  # Requires admin privileges
+    description: "Monitors file system operations using ETW"
+    priority: "high"
+
+  IOMonitor:
+    enabled: false
+    description: "Monitors I/O operations and CPU usage"
+    priority: "medium"
+
+  PerformanceMonitor:
+    enabled: false
+    description: "Monitors system performance metrics"
+    priority: "medium"
+
+  ProcessMonitor:
+    enabled: false
+    description: "Monitors process creation and termination"
+    priority: "low"
+
+  RegistryMonitor:
+    enabled: false
+    description: "Monitors registry modifications"
+    priority: "low"
+
+  TestMonitor:
+    enabled: false
+    description: "Generates test alerts for development"
+    priority: "low"
+
+# Whitelist Configuration
+whitelist:
+  processes:
+    - "pycharm64.exe"
+    - "code.exe"
+    - "devenv.exe"
+    - "python.exe"
+  directories:
+    - "C:\\Windows\\System32\\LogFiles\\WMI\\RtBackup\\"
+    - "C:\\Users\\MSI\\AppData\\"
+    - "C:\\Program Files\\WindowsApps\\"
+    - "C:\\Users\\MSI\\OneDrive\\"
+    - "C:\\ProgramData\\"
+    - "C:\\Device\\"
+    - "C:\\Windows\\Temp\\"
+
+# Detection Settings
+detection:
+  entropy_threshold: 7.0  # Files with entropy above this are flagged
+  file_operation_threshold: 100  # Number of file ops per second to trigger alert
+  enable_machine_learning: false
+
+# Response Settings
+response:
+  auto_response_enabled: false  # Enable automatic responses to threats
+  quarantine_path: "C:\\RansomwareDetector\\Quarantine"
+  backup_before_action: true
+
+# Performance Settings
+performance:
+  max_concurrent_tasks: 10
+  event_queue_size: 1000
+  task_timeout_seconds: 30
+
+# Security Settings
+security:
+  require_admin_privileges: true
+  enable_audit_logging: true
+
+# Development Settings
+development:
+  debug_mode: true
+  reload_on_change: false
+  generate_test_data: true
+

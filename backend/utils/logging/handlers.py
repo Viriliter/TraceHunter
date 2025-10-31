@@ -1,3 +1,4 @@
+from datetime import datetime
 from enum import Enum
 from typing import Protocol
 from dataclasses import dataclass
@@ -59,16 +60,36 @@ class ConsoleHandler:
 
 class FileHandler:
     def __init__(self, path: str, mode: str = "a", encoding: str = "utf-8") -> None:
-        self._path = path
+        """
+        Constructor of the class
+        Args:
+            path: File path with optional timestamp patterns (%Y, %m, %d, %H, %M, %S, etc.)
+                  Supports both absolute and relative paths.
+            mode: File open mode (default: "a" for append)
+            encoding: File encoding (default: "utf-8")
+        """
+
+        self._path_template = path
         self._mode = mode
         self._encoding = encoding
         self._lock = threading.RLock()
-        # Ensure directory exists
-        parent = os.path.dirname(os.path.abspath(self._path))
-        if parent and not os.path.exists(parent):
+
+        # Resolve timestamp patterns
+        timestamp = datetime.now()
+        resolved_path = timestamp.strftime(self._path_template)
+
+        # Handle relative paths - convert to absolute
+        if not os.path.isabs(resolved_path):
+            resolved_path = os.path.abspath(resolved_path)
+
+        self._resolved_path = resolved_path
+
+        # Ensure all parent directories exist
+        parent = os.path.dirname(self._resolved_path)
+        if parent:
             os.makedirs(parent, exist_ok=True)
 
     def emit(self, record: LogRecord) -> None:
         with self._lock:
-            with open(self._path, self._mode, encoding=self._encoding) as f:
+            with open(self._resolved_path, self._mode, encoding=self._encoding) as f:
                 f.write(record.format() + "\n")

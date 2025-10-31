@@ -52,17 +52,37 @@ class MessageBroker:
         Note: set_event_loop() must be called before using this method
         """
         if not self._event_loop or self._event_loop.is_closed():
-            LogManager.get().error(
-                "Event loop not set or closed. Call set_event_loop() first.",
+            LogManager.get().debug(
+                "Event loop not set or closed. Skipping publish.",
                 source="MessageBroker"
             )
             return
 
         try:
-            asyncio.run_coroutine_threadsafe(
+            # Check if the event loop is still running before scheduling
+            if not self._event_loop.is_running():
+                LogManager.get().debug(
+                    f"Event loop is not running. Skipping publish to {channel}.",
+                    source="MessageBroker"
+                )
+                return
+
+            future = asyncio.run_coroutine_threadsafe(
                 self.publish(channel, event),
                 self._event_loop
             )
+            # Don't wait for result, just schedule it
+            # If we need to wait, add a short timeout
+            # future.result(timeout=0.1)
+        except RuntimeError as e:
+            # Handle shutdown scenarios gracefully
+            if "shutdown" in str(e).lower() or "closed" in str(e).lower():
+                LogManager.get().debug(
+                    f"Cannot publish to {channel}: System is shutting down.",
+                    source="MessageBroker"
+                )
+            else:
+                LogManager.get().error(f"Runtime error publishing sync to {channel}: {e}", source="MessageBroker")
         except Exception as e:
             LogManager.get().error(f"Error publishing sync to {channel}: {e}", source="MessageBroker")
 
@@ -156,3 +176,25 @@ class MessageBroker:
     async def close(self):
         if self.redis:
             await self.redis.close()
+
+    def close_sync(self):
+        """Synchronously close the Redis connection."""
+        if self.redis:
+            try:
+                # Use asyncio.run to close the connection
+                import asyncio
+                try:
+                    loop = asyncio.get_event_loop()
+                    if loop.is_running():
+                        # If there's a running loop, we can't use asyncio.run
+                        # Just close the redis client without await
+                        import threading
+                        future = asyncio.run_coroutine_threadsafe(self.redis.close(), loop)
+                        future.result(timeout=2.0)
+                    else:
+                        asyncio.run(self.redis.close())
+                except RuntimeError:
+                    # No event loop, create one
+                    asyncio.run(self.redis.close())
+            except Exception as e:
+                LogManager.get().error(f"Error closing Redis connection: {e}", source="MessageBroker")

@@ -5,25 +5,43 @@ from typing import Callable, Optional
 from backend.utils.logging import LogManager
 from backend.core.base_task import BaseTask
 
+SHUTDOWN_TIMEOUT = 15.0  # seconds
+TASK_STOP_TIMEOUT = 5.0  # seconds
 
 class TaskManager:
-    _instance: Optional['TaskManager'] = None
-    _lock = threading.RLock()
+    __instance: Optional['TaskManager'] = None
+    __lock = threading.RLock()
+
+    def __new__(cls):
+        if cls.__instance is None:
+            with cls.__lock:
+                if cls.__instance is None:
+                    cls.__instance = super(TaskManager, cls).__new__(cls)
+                    cls.__instance._initialized = False
+        return cls.__instance
 
     def __init__(self):
-        self.__loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(self.__loop)
+        if getattr(self, "_initialized", False):
+            return  # prevent re-initialization
+
+        try:
+            self.__loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self.__loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(self.__loop)
+
         self.__tasks: dict[str, asyncio.Task] = {}
         self.__shutdown = False
-        self._hlock = threading.RLock()
+        self._initialized = True
 
     @classmethod
     def get(cls) -> 'TaskManager':
-        if cls._instance is None:
-            with cls._lock:
-                if cls._instance is None:
-                    cls._instance = TaskManager()
-        return cls._instance
+        """
+        Get the singleton instance of TaskManager.
+        Returns:
+            The singleton TaskManager instance
+        """
+        return cls()
 
     def add(self, task: BaseTask) -> asyncio.Task:
         """Create and store a task from a coroutine, optionally tagged with a name."""
@@ -67,9 +85,11 @@ class TaskManager:
 
         try:
             # Wait for stop_all to complete (with timeout)
-            future.result(timeout=15.0)
+            future.result(timeout=SHUTDOWN_TIMEOUT)
+        except TimeoutError:
+            LogManager.get().error(f"Error during shutdown: Timeout after {SHUTDOWN_TIMEOUT} seconds", source="TaskManager")
         except Exception as e:
-            LogManager.get().error(f"Error during shutdown: {e}", source="TaskManager")
+            LogManager.get().error(f"Error during shutdown: {type(e).__name__}: {e}", source="TaskManager")
         finally:
             # Now stop the loop
             self.__loop.call_soon_threadsafe(self.__loop.stop)
@@ -77,7 +97,7 @@ class TaskManager:
     def submit_to_executor(self, executor, fn: Callable) -> None:
         executor.submit(fn, self.__tasks)
 
-    async def stop(self, name: str, timeout: float = 5.0) -> bool:
+    async def stop(self, name: str, timeout: float = TASK_STOP_TIMEOUT) -> bool:
         """Gracefully stop a task by name with timeout."""
         async_task = self.__tasks.get(name)
 
@@ -133,7 +153,7 @@ class TaskManager:
 
         return True
 
-    def stop_sync(self, name: str, timeout: float = 5.0) -> bool:
+    def stop_sync(self, name: str, timeout: float = TASK_STOP_TIMEOUT) -> bool:
         """Synchronous wrapper for stop() to be called from non-async code."""
         future = asyncio.run_coroutine_threadsafe(self.stop(name, timeout), self.__loop)
         try:
@@ -142,7 +162,7 @@ class TaskManager:
             LogManager.get().error(f"Error in stop_sync for '{name}': {e}", source="TaskManager")
             return False
 
-    async def restart(self, name: str, new_task: BaseTask, timeout: float = 5.0) -> Optional[asyncio.Task]:
+    async def restart(self, name: str, new_task: BaseTask, timeout: float = TASK_STOP_TIMEOUT) -> Optional[asyncio.Task]:
         """Stop an existing task and start a new one with the same name."""
         # Stop existing task if it exists
         if name in self.__tasks:
@@ -176,10 +196,23 @@ class TaskManager:
         LogManager.get().info("Stopping all tasks...", source="TaskManager")
 
         task_names = list(self.__tasks.keys())
+
+        if not task_names:
+            LogManager.get().info("No tasks to stop.", source="TaskManager")
+            return
+
         stop_tasks = [self.stop(name, timeout) for name in task_names]
 
         if stop_tasks:
-            await asyncio.gather(*stop_tasks, return_exceptions=True)
+            results = await asyncio.gather(*stop_tasks, return_exceptions=True)
+
+            # Check for any exceptions
+            for i, result in enumerate(results):
+                if isinstance(result, Exception):
+                    LogManager.get().error(
+                        f"Error stopping task '{task_names[i]}': {type(result).__name__}: {result}",
+                        source="TaskManager"
+                    )
 
         LogManager.get().info("All tasks stopped.", source="TaskManager")
 

@@ -88,14 +88,17 @@ def resolve_process_name(pid: int) -> str:
         LogManager.get().trace(f"Could not resolve process name for PID {pid}: {e}", source="Utility")
         return "Unknown"
 
-def resolve_process_path(pid: int) -> str | None:
+def resolve_process_path(pid: int) -> Optional[str]:
     try:
+        # Do not try to resolve if it is kernel process
+        if (is_kernel_process(pid)):
+            return None
         p = psutil.Process(pid)
         path = p.exe()
         if not path:
             LogManager.get().trace(f"Could not resolve path for PID {pid}: Empty Path", source="Utility")
         return path
-    except (psutil.NoSuchProcess, psutil.AccessDenied):
+    except (psutil.NoSuchProcess, psutil.AccessDenied) as e:
         LogManager.get().trace(f"Could not resolve path for PID {pid}: {e}", source="Utility")
         return None
 
@@ -123,3 +126,11 @@ def get_file_size(path: str) -> Optional[int]:
     except Exception as e:
         LogManager.get().trace(f"Could not resolve file size {path}: {e}", source="Utility")
         return None
+
+def is_kernel_process(pid: int) -> bool:
+    try:
+        p = psutil.Process(pid)
+        username = p.username()  # e.g., 'SYSTEM' or 'NT AUTHORITY\SYSTEM'
+        return username.upper() == "NT AUTHORITY\\SYSTEM"
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        return False

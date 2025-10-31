@@ -1,5 +1,3 @@
-import asyncio
-import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 import signal
@@ -9,6 +7,7 @@ from flask_socketio import SocketIO
 from flask_cors import CORS
 
 from backend.utils.logging import LogManager, ConsoleHandler, FileHandler, LogLevel
+from backend.core.configuration_manager import ConfigurationManager
 
 from backend.core.session_manager import SessionManager
 from backend.core.task_manager import TaskManager
@@ -20,22 +19,28 @@ from backend.monitors.filesystem_monitor import FilesystemMonitor
 from backend.monitors.io_monitor import IOMonitor
 from backend.monitors.test_monitor import TestMonitor
 from backend.monitors.performance_monitor import PerformanceMonitor
+from backend.monitors.process_monitor import ProcessMonitor
+from backend.monitors.registery_monitor import RegistryMonitor
 
 from backend.routes import register_routes
 from backend.executor.executor import Executor
 
-# Global references
-BROKER = MessageBroker(host="localhost", port=6379)
-EXECUTOR = ThreadPoolExecutor(max_workers=4)
+# Load configuration
+CONFIG = ConfigurationManager()
+
+# Create global log manager
 LOG_MANAGER = LogManager()
+
+# Global references - use configuration for Redis settings
+BROKER = MessageBroker(host=ConfigurationManager.get().get_redis_host(), port=ConfigurationManager.get().get_redis_port())
+THREAD_EXECUTOR = ThreadPoolExecutor(max_workers=4)
 SESSION_MANAGER = SessionManager()
 TASK_MANAGER = TaskManager()
 SOCKETIO = None
 
-_app_initialized = False
+IS_SHUTDOWN_INITIATED = False
 
-# Get log level filter from the environment variables (0=NOTSET, 10=DEBUG, 20=INFO, 30=WARNING, 40=ERROR, 50=CRITICAL)
-LOG_LEVEL_FILTER = int(os.environ.get('LOG_LEVEL_FILTER', '0'))
+_app_initialized = False
 
 # --------------------------
 # EVENT LOOP TASK LAUNCHER
@@ -43,35 +48,109 @@ LOG_LEVEL_FILTER = int(os.environ.get('LOG_LEVEL_FILTER', '0'))
 def run_async_tasks():
     """Runs all async services in a single asyncio loop."""
 
-    global BROKER, TASK_MANAGER
+    global BROKER
 
-    # Handlers
-    TASK_MANAGER.add(MonitorHandler(BROKER))
-    TASK_MANAGER.add(Executor(BROKER))
+    LogManager.get().info("Starting tasks based on configuration...", source="INIT")
 
-    # Monitors
-    TASK_MANAGER.add(FilesystemMonitor(BROKER))
-    TASK_MANAGER.add(IOMonitor(BROKER))
-    TASK_MANAGER.add(TestMonitor(BROKER))
-    TASK_MANAGER.add(PerformanceMonitor(BROKER))
-    #TASK_MANAGER.add(RegistryMonitor(BROKER))
+    # Always-enabled core tasks (Handlers and Executors)
+    core_tasks = {
+        "MonitorHandler": MonitorHandler,
+        "Executor": Executor,
+    }
 
-    TASK_MANAGER.run_forever()
+    # Monitor tasks that can be enabled/disabled via configuration
+    monitor_tasks = {
+        "FilesystemMonitor": FilesystemMonitor,
+        "IOMonitor": IOMonitor,
+        "TestMonitor": TestMonitor,
+        "PerformanceMonitor": PerformanceMonitor,
+        "ProcessMonitor": ProcessMonitor,
+        "RegistryMonitor": RegistryMonitor,
+    }
 
-def shutdown():
+    # Start core tasks (always enabled)
+    for task_name, task_class in core_tasks.items():
+        try:
+            task_instance = task_class(BROKER)
+            TaskManager.get().add(task_instance)
+            LogManager.get().info(f"Core task '{task_name}' started.", source="INIT")
+        except Exception as e:
+            LogManager.get().error(f"Failed to initialize core task '{task_name}': {e}", source="INIT")
+
+    # Start monitor tasks based on configuration
+    for task_name, task_class in monitor_tasks.items():
+        if ConfigurationManager.get().is_task_enabled(task_name):
+            try:
+                task_instance = task_class(BROKER)
+                TaskManager.get().add(task_instance)
+                LogManager.get().info(f"Monitor task '{task_name}' enabled and started.", source="INIT")
+            except Exception as e:
+                LogManager.get().error(f"Failed to initialize monitor task '{task_name}': {e}", source="INIT")
+        else:
+            LogManager.get().debug(f"Monitor task '{task_name}' is disabled in configuration.", source="INIT")
+
+    TaskManager.get().run_forever()
+
+def shutdown(signum=None, frame=None):
+    global IS_SHUTDOWN_INITIATED
+
+    if IS_SHUTDOWN_INITIATED:
+        return  # Prevent multiple invocations
+    IS_SHUTDOWN_INITIATED = True
+
     """Gracefully shutdown the application."""
-    global EXECUTOR, TASK_MANAGER
-    TASK_MANAGER.shutdown()
-    sys.exit()
+    print("\n")  # For a new line after Ctrl+C
+    LogManager.get().info("Shutdown signal received (Ctrl+C). Stopping all tasks...", source="SYSTEM")
+
+    try:
+        # First, stop all tasks
+        TaskManager.get().shutdown()
+    except Exception as e:
+        LogManager.get().error(f"Error during task shutdown: {type(e).__name__}: {str(e)}", source="SYSTEM")
+
+    try:
+        # Stop the thread executor
+        if THREAD_EXECUTOR:
+            THREAD_EXECUTOR.shutdown(wait=True)
+    except Exception as e:
+        LogManager.get().error(f"Error shutting down thread executor: {type(e).__name__}: {str(e)}", source="SYSTEM")
+
+    try:
+        # Close the message broker
+        if BROKER:
+            BROKER.close_sync()
+    except Exception as e:
+        LogManager.get().error(f"Error closing message broker: {type(e).__name__}: {str(e)}", source="SYSTEM")
+
+    # Give a moment for logs to flush
+    LogManager.get().info("Exiting application...", source="SYSTEM")
+    import time
+    time.sleep(0.2)
+    sys.exit(0)
 
 def create_app():
-    global BROKER, EXECUTOR, SOCKETIO, _app_initialized
+    global BROKER, THREAD_EXECUTOR, SOCKETIO, _app_initialized
 
-    # Configure logging (only once)
+    # Register signal handlers FIRST (before Flask takes over)
+    signal.signal(signal.SIGINT, shutdown)
+    signal.signal(signal.SIGTERM, shutdown)
+
+    # Configure logging from configuration file (only once)
     if not _app_initialized:
-        LOG_MANAGER.set_level(LOG_LEVEL_FILTER)
-        LOG_MANAGER.clear_handlers()
-        LOG_MANAGER.add_handler(ConsoleHandler())
+        # Get log level from configuration
+        LogManager.get().set_level(ConfigurationManager.get().get_log_level())
+        LogManager.get().clear_handlers()
+
+        # Add console handler if enabled
+        if ConfigurationManager.get().get_console_log_enabled():
+            LogManager.get().add_handler(ConsoleHandler())
+            LogManager.get().debug("Console logging enabled.", source="INIT")
+
+        # Add file handler if enabled
+        if ConfigurationManager.get().get_file_log_enabled():
+            log_file_path = ConfigurationManager.get().get_log_file_path()
+            LogManager.get().add_handler(FileHandler(path=log_file_path))
+            LogManager.get().debug(f"File logging enabled: {log_file_path}", source="INIT")
 
     # Ensure Flask finds templates and static assets in frontend/
     app = Flask(
@@ -90,13 +169,17 @@ def create_app():
     # Import routes
     register_routes(app, BROKER, SOCKETIO)
 
-    # Register signal handler only in main thread
-    signal.signal(signal.SIGINT, lambda s, f: shutdown())
-
-    LogManager.get().info(f"Backend initialized and service executor is running. (Session ID: {SESSION_MANAGER.get_session_id()})", source="INIT")
+    LogManager.get().info(
+        f"Backend initialized and service executor is running. (Session ID: {SessionManager.get().get_session_id()})",
+        source="INIT"
+    )
+    LogManager.get().info(
+        f"Configuration loaded - Environment: {ConfigurationManager.get().get_value('application.environment')}",
+        source="INIT"
+    )
     _app_initialized = True
 
     # Submit async event loop to executor
-    EXECUTOR.submit(run_async_tasks)
+    THREAD_EXECUTOR.submit(run_async_tasks)
 
     return app, SOCKETIO
