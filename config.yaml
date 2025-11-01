@@ -38,7 +38,7 @@ logging:
 tasks:
   # Monitor Tasks
   FilesystemMonitor:
-    enabled: true  # Requires admin privileges
+    enabled: false  # Requires admin privileges
     description: "Monitors file system operations using ETW"
     priority: "high"
 
@@ -53,9 +53,9 @@ tasks:
     priority: "medium"
 
   ProcessMonitor:
-    enabled: false
+    enabled: true
     description: "Monitors process creation and termination"
-    priority: "low"
+    priority: "high"
 
   RegistryMonitor:
     enabled: false

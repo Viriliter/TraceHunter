@@ -1,6 +1,8 @@
 """
 Detection Engine - Core component for analyzing events and detecting malicious patterns
 """
+import asyncio
+import heapq
 from collections import defaultdict, deque
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Set, Deque
@@ -22,6 +24,10 @@ class ProcessNode:
     path: Optional[str]
     creation_time: datetime
     children: Set[int] = field(default_factory=set)
+
+    # Process state
+    is_active: bool = True  # Track if process is still running
+    termination_time: Optional[datetime] = None
 
     # Event tracking
     file_operations: Deque[Event] = field(default_factory=lambda: deque(maxlen=1000))
@@ -50,8 +56,16 @@ class ProcessTree:
         self._processes: Dict[int, ProcessNode] = {}
         self._orphaned_pids: Set[int] = set()
 
-    def add_process(self, pid: int, ppid: Optional[int], name: str, path: Optional[str] = None) -> ProcessNode:
-        """Add or update a process in the tree"""
+    def add_process(self, pid: int, ppid: Optional[int], name: str, path: Optional[str] = None, auto_fill_parents: bool = True) -> ProcessNode:
+        """Add or update a process in the tree
+
+        Args:
+            pid: Process ID
+            ppid: Parent Process ID
+            name: Process name
+            path: Process executable path
+            auto_fill_parents: If True, automatically add missing parent processes from system
+        """
         if pid in self._processes:
             return self._processes[pid]
 
@@ -65,11 +79,17 @@ class ProcessTree:
 
         self._processes[pid] = node
 
+        # Auto-fill parent chain if enabled
+        if auto_fill_parents and ppid and ppid not in self._processes:
+            self._add_parent_chain(ppid)
+
         # Link to parent if exists
         if ppid and ppid in self._processes:
             self._processes[ppid].children.add(pid)
+            # Remove from orphaned if it was there
+            self._orphaned_pids.discard(pid)
         elif ppid:
-            # Parent not yet tracked - mark as orphaned
+            # Parent still not in tree after auto-fill attempt - mark as orphaned
             self._orphaned_pids.add(pid)
 
         # Check if this NEW process is parent to any existing orphaned processes
@@ -80,6 +100,50 @@ class ProcessTree:
                 self._orphaned_pids.remove(orphan_pid)
 
         return node
+
+    def _add_parent_chain(self, pid: int, max_depth: int = 10) -> None:
+        """Recursively add parent processes up to root or max depth
+
+        Args:
+            pid: Process ID to start from
+            max_depth: Maximum recursion depth to prevent infinite loops
+        """
+        if max_depth <= 0 or pid in self._processes:
+            return
+
+        try:
+            proc = psutil.Process(pid)
+            parent_pid = proc.ppid()
+
+            # Create node for this process
+            node = ProcessNode(
+                pid=pid,
+                ppid=parent_pid,
+                name=proc.name(),
+                path=None,  # Will be set later if needed
+                creation_time=datetime.fromtimestamp(proc.create_time())
+            )
+
+            # Try to get exe path safely
+            try:
+                node.path = proc.exe()
+            except (psutil.AccessDenied, psutil.NoSuchProcess):
+                pass
+
+            self._processes[pid] = node
+
+            # Recursively add parent if needed
+            if parent_pid and parent_pid not in self._processes and parent_pid != 0:
+                self._add_parent_chain(parent_pid, max_depth - 1)
+
+            # Link to parent after recursion
+            if parent_pid and parent_pid in self._processes:
+                self._processes[parent_pid].children.add(pid)
+                self._orphaned_pids.discard(pid)
+
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            # Process doesn't exist or can't be accessed
+            pass
 
     def get_process(self, pid: int) -> Optional[ProcessNode]:
         """Get process node by PID"""
@@ -148,6 +212,234 @@ class ProcessTree:
 
         return len(dead_pids)
 
+    def print_process_tree(self, root_pid: Optional[int] = None, show_stats: bool = False) -> str:
+        """
+        Generate a visual representation of the process tree.
+
+        Args:
+            root_pid: Optional root process PID. If None, shows all root processes.
+            show_stats: If True, includes statistics (threat level, file operations, etc.)
+
+        Returns:
+            String representation of the process tree
+        """
+        output_lines = []
+
+        if root_pid is not None:
+            # Print tree starting from specific root
+            root_node = self.get_process(root_pid)
+            if root_node:
+                self._print_node(root_node, "", True, output_lines, show_stats)
+            else:
+                output_lines.append(f"Process with PID {root_pid} not found in tree.")
+        else:
+            # Find all root processes (processes with no parent or parent not in tree)
+            root_processes = []
+            for pid, node in self._processes.items():
+                if node.ppid is None or node.ppid not in self._processes:
+                    root_processes.append(node)
+
+            if not root_processes:
+                output_lines.append("No processes in tree.")
+            else:
+                # Sort by PID for consistent output
+                root_processes.sort(key=lambda n: n.pid)
+
+                for i, root_node in enumerate(root_processes):
+                    is_last = (i == len(root_processes) - 1)
+                    self._print_node(root_node, "", is_last, output_lines, show_stats)
+
+        return "\n".join(output_lines)
+
+    def _print_node(self, node: ProcessNode, prefix: str, is_last: bool, output_lines: List[str], show_stats: bool):
+        """
+        Recursively print a node and its children.
+
+        Args:
+            node: ProcessNode to print
+            prefix: String prefix for indentation
+            is_last: Whether this is the last child at this level
+            output_lines: List to append output lines to
+            show_stats: Whether to include statistics
+        """
+        # Build the tree connector
+        connector = "└── " if is_last else "├── "
+
+        # Build process info line
+        process_info = f"{node.name} (PID: {node.pid})"
+
+        # Add statistics if requested
+        if show_stats:
+            stats_parts = []
+            if node.threat_level != "Low":
+                stats_parts.append(f"Threat: {node.threat_level}")
+            if node.suspicion_score > 0:
+                stats_parts.append(f"Score: {node.suspicion_score:.1f}")
+            if node.files_created > 0 or node.files_deleted > 0 or node.files_modified > 0:
+                stats_parts.append(f"Files: +{node.files_created}/-{node.files_deleted}/~{node.files_modified}")
+            if node.high_entropy_files > 0:
+                stats_parts.append(f"HighEntropy: {node.high_entropy_files}")
+
+            if stats_parts:
+                process_info += f" [{', '.join(stats_parts)}]"
+
+        # Add the line
+        output_lines.append(f"{prefix}{connector}{process_info}")
+
+        # Prepare prefix for children
+        child_prefix = prefix + ("    " if is_last else "│   ")
+
+        # Get and sort children
+        children = self.get_children(node.pid)
+        children.sort(key=lambda n: n.pid)
+
+        # Print children recursively
+        for i, child in enumerate(children):
+            is_last_child = (i == len(children) - 1)
+            self._print_node(child, child_prefix, is_last_child, output_lines, show_stats)
+
+    def get_tree_statistics(self) -> Dict[str, any]:
+        """Get overall statistics about the process tree"""
+        total_processes = len(self._processes)
+        root_count = sum(1 for node in self._processes.values()
+                        if node.ppid is None or node.ppid not in self._processes)
+        orphaned_count = len(self._orphaned_pids)
+
+        threat_counts = {"Low": 0, "Medium": 0, "High": 0, "Critical": 0}
+        for node in self._processes.values():
+            threat_counts[node.threat_level] = threat_counts.get(node.threat_level, 0) + 1
+
+        return {
+            "total_processes": total_processes,
+            "root_processes": root_count,
+            "orphaned_processes": orphaned_count,
+            "threat_distribution": threat_counts
+        }
+
+    def print_simple_hierarchy(self, show_system_helpers: bool = False) -> str:
+        """
+        Generate a simple hierarchical representation of the process tree using tabs.
+        Format:
+        parent-process (PID:xxxx) [ACTIVE]
+            process-1.exe (PID:xxxx) [INACTIVE]
+            process-2.exe (PID:xxxx) [ACTIVE]
+                child-process-1.exe (PID:xxxx) [ACTIVE]
+            child-process-3.exe (PID:xxxx) [INACTIVE]
+
+        Args:
+            show_system_helpers: If True, includes system helper processes like conhost.exe
+
+        Returns:
+            String representation of the process hierarchy
+        """
+        # System helper processes to optionally filter out (case-insensitive, partial match)
+        SYSTEM_HELPERS = {"conhost.exe", "openconsole.exe", "csrss.exe", "openconsole.ex"}
+
+        output_lines = []
+
+        # Find all root processes (processes with no parent or parent not in tree)
+        root_processes = []
+        for pid, node in self._processes.items():
+            if node.ppid is None or node.ppid not in self._processes:
+                # Filter system helpers if requested (case-insensitive)
+                if not show_system_helpers and node.name.lower() in SYSTEM_HELPERS:
+                    continue
+                root_processes.append(node)
+
+        if not root_processes:
+            return "No processes in tree."
+
+        # Sort by PID for consistent output
+        root_processes.sort(key=lambda n: n.pid)
+
+        def _print_hierarchy(node: ProcessNode, indent_level: int = 0):
+            """Recursively print node and its children with tab indentation"""
+            # Filter system helpers if requested (case-insensitive)
+            if not show_system_helpers and node.name.lower() in SYSTEM_HELPERS:
+                return
+
+            tabs = "\t" * indent_level
+            status = "[ACTIVE]" if node.is_active else "[INACTIVE]"
+            output_lines.append(f"{tabs}{node.name} (PID:{node.pid}) {status}")
+
+            # Get and sort children
+            children = self.get_children(node.pid)
+            children.sort(key=lambda n: n.pid)
+
+            # Print children recursively
+            for child in children:
+                _print_hierarchy(child, indent_level + 1)
+
+        # Print each root tree
+        for root in root_processes:
+            _print_hierarchy(root, indent_level=0)
+
+        return "\n".join(output_lines)
+
+    def prune_inactive(self, ttl_seconds: int = 300) -> int:
+        """
+        Remove processes that have been inactive and whose last activity is older than ttl_seconds.
+        Returns:
+            Number of removed nodes.
+        """
+        now = datetime.now()
+        ttl = timedelta(seconds=ttl_seconds)
+        to_remove = [pid for pid, node in self._processes.items()
+                     if (not node.is_active) and (now - node.last_activity_time) > ttl]
+
+        for pid in to_remove:
+            self.remove_process(pid)
+
+        return len(to_remove)
+
+    def enforce_max_nodes(self, max_nodes: int = 2000) -> int:
+        """
+        Reduce the number of processes to be under max_nodes. Removes nodes starting from the
+        least recently active (oldest last_activity_time) or inactive ones (LRU-like).
+        Returns:
+            Number of removed nodes.
+        """
+        total = len(self._processes)
+        if total <= max_nodes:
+            return 0
+
+        # Build min-heap by last_activity_time (oldest first)
+        heap = [(node.last_activity_time.timestamp(), pid) for pid, node in self._processes.items()]
+        heapq.heapify(heap)
+
+        removed = 0
+        while len(self._processes) > max_nodes and heap:
+            _, pid = heapq.heappop(heap)
+            # double-check node still exists (heap may contain stale entries)
+            if pid in self._processes:
+                self.remove_process(pid)
+                removed += 1
+
+        return removed
+
+    def shrink_operation_buffers(self, new_maxlen: int = 100) -> int:
+        """
+        For every ProcessNode in the tree, convert the deque(maxlen=...) structures inside
+        to a smaller maxlen, keeping the last N events.
+        Returns:
+            Number of nodes updated.
+        """
+        updated = 0
+        for node in self._processes.values():
+            # file_operations
+            if getattr(node.file_operations, "maxlen", None) and node.file_operations.maxlen and node.file_operations.maxlen > new_maxlen:
+                node.file_operations = deque(list(node.file_operations)[-new_maxlen:], maxlen=new_maxlen)
+                updated += 1
+            # registry_operations
+            if getattr(node.registry_operations, "maxlen", None) and node.registry_operations.maxlen and node.registry_operations.maxlen > new_maxlen:
+                node.registry_operations = deque(list(node.registry_operations)[-new_maxlen:], maxlen=new_maxlen)
+                updated += 1
+            # network_operations
+            if getattr(node.network_operations, "maxlen", None) and node.network_operations.maxlen and node.network_operations.maxlen > new_maxlen:
+                node.network_operations = deque(list(node.network_operations)[-new_maxlen:], maxlen=new_maxlen)
+                updated += 1
+        return updated
+
 
 class DetectionEngine(BaseTask):
     """Main detection engine that analyzes events and detects malicious patterns"""
@@ -170,9 +462,15 @@ class DetectionEngine(BaseTask):
         # Activity pattern tracking
         self._recent_activities: Dict[int, List[datetime]] = defaultdict(list)
 
+        # Periodic task reference (will be created in _run_impl)
+        self._tree_print_task: Optional[asyncio.Task] = None
+
     async def _run_impl(self) -> None:
         """Main loop: process monitor events and perform detection"""
         LogManager.get().info("Detection Engine started and listening for monitor events...", source=self.task_name)
+
+        # Start periodic tree printing task
+        self._tree_print_task = asyncio.create_task(self._periodic_tree_print())
 
         async for event in self._broker.subscribe(Channel.MONITOR, stop_check=self.is_stopped):
             if not self.should_continue():
@@ -259,8 +557,36 @@ class DetectionEngine(BaseTask):
 
     async def _handle_process_event(self, process_node: ProcessNode, activity: str, details: dict, event: Event) -> None:
         """Handle process monitoring events"""
-        # Future: handle process creation/termination events
-        pass
+        if activity == "ProcessCreation":
+            # Process started - ensure it's marked as active
+            process_node.is_active = True
+
+            # Update parent info from event details if available
+            parent_pid = details.get("parent_process_id")
+            if parent_pid and parent_pid != process_node.ppid:
+                # Update parent PID if event provides better info
+                process_node.ppid = parent_pid
+                # Re-link to parent in tree
+                if parent_pid in self.process_tree._processes:
+                    self.process_tree._processes[parent_pid].children.add(process_node.pid)
+                else:
+                    # Parent not in tree yet, trigger auto-fill
+                    self.process_tree._add_parent_chain(parent_pid)
+                    if parent_pid in self.process_tree._processes:
+                        self.process_tree._processes[parent_pid].children.add(process_node.pid)
+
+            LogManager.get().info(
+                f"Process created: {process_node.name} (PID: {process_node.pid}, PPID: {process_node.ppid})",
+                source=self.task_name
+            )
+        elif activity == "ProcessTermination":
+            # Process terminated - mark as inactive
+            process_node.is_active = False
+            process_node.termination_time = datetime.now()
+            LogManager.get().info(
+                f"Process terminated: {process_node.name} (PID: {process_node.pid})",
+                source=self.task_name
+            )
 
     async def _analyze_process_behavior(self, process_node: ProcessNode) -> None:
         """Analyze process behavior and update suspicion scores"""
@@ -308,12 +634,67 @@ class DetectionEngine(BaseTask):
                 source=self.task_name
             )
 
-        # Update threat level based on score
+        # Update threat level based on raw score
         self._update_threat_level(process_node)
 
-        # Generate alert if threshold exceeded
-        if process_node.suspicion_score >= self.thresholds['suspicion_score_alert_threshold']:
+        # Apply innocence inheritance: "Every child process is as innocent as its parent"
+        innocence_multiplier = self._compute_innocence_multiplier(process_node)
+        effective_score = process_node.suspicion_score * innocence_multiplier
+
+        LogManager.get().debug(
+            f"PID {process_node.pid} ({process_node.name}) - "
+            f"Raw Score: {process_node.suspicion_score:.1f}, "
+            f"Innocence Multiplier: {innocence_multiplier:.3f}, "
+            f"Effective Score: {effective_score:.1f}",
+            source=self.task_name
+        )
+
+        # Generate alert if effective score exceeds threshold
+        if effective_score >= self.thresholds['suspicion_score_alert_threshold']:
             await self._generate_alert(process_node)
+
+    def _compute_innocence_multiplier(self, process_node: ProcessNode, min_multiplier: float = 0.1) -> float:
+        """
+        Compute an innocence multiplier based on ancestor suspicion scores.
+        Implements: "Every child process is as innocent as its parent"
+
+        If ancestors have low suspicion scores (are innocent), the child inherits that innocence,
+        reducing its effective suspicion score. If ancestors are suspicious, the child's score
+        is not reduced.
+
+        Args:
+
+            process_node: The process node to compute multiplier for
+            min_multiplier: Minimum multiplier to prevent complete suppression (default: 0.1)
+
+        Returns:
+            float: Multiplier in range [min_multiplier, 1.0]
+        """
+        ancestors = self.process_tree.get_ancestors(process_node.pid)
+        if not ancestors:
+            # No ancestors, no inheritance - use full score
+            return 1.0
+
+        # Calculate average innocence from ancestors
+        # Innocence = inverse of suspicion (100 - score)
+        total_innocence = 0.0
+        for ancestor in ancestors:
+            # Clamp ancestor score to [0, 100]
+            anc_score = max(0.0, min(ancestor.suspicion_score, 100.0))
+            # Innocence percentage: if score is 0, innocence is 100%; if score is 100, innocence is 0%
+            innocence = (100.0 - anc_score) / 100.0
+            total_innocence += innocence
+
+        # Average innocence across all ancestors
+        avg_innocence = total_innocence / len(ancestors)
+
+        # Multiplier: higher innocence = lower multiplier = lower effective score
+        # If ancestors are innocent (avg_innocence high), child gets benefit
+        # If ancestors are suspicious (avg_innocence low), multiplier stays near 1.0
+        multiplier = 1.0 - (avg_innocence * 0.9)  # Scale down by 90% max to keep some effect
+
+        # Ensure multiplier stays in valid range
+        return max(min_multiplier, min(multiplier, 1.0))
 
     def _update_threat_level(self, process_node: ProcessNode) -> None:
         """Update threat level based on suspicion score"""
@@ -379,4 +760,26 @@ class DetectionEngine(BaseTask):
 
     async def cleanup(self) -> None:
         """Cleanup resources"""
+        # Cancel periodic tree print task if running
+        if self._tree_print_task and not self._tree_print_task.done():
+            self._tree_print_task.cancel()
+            try:
+                await self._tree_print_task
+            except asyncio.CancelledError:
+                pass  # Expected when cancelling
+
         LogManager.get().info("Detection Engine stopped.", source=self.task_name)
+
+    async def _periodic_tree_print(self) -> None:
+        """Periodically print the simple process hierarchy every 5 seconds"""
+        while not self.is_stopped():
+            try:
+                # Print the simple process hierarchy
+                tree_str = self.process_tree.print_simple_hierarchy()
+                LogManager.get().info(f"Process Hierarchy:\n{tree_str}", source=self.task_name)
+
+                # Wait 5 seconds before next print
+                await self.sleep(5)
+            except Exception as e:
+                LogManager.get().error(f"Error in periodic tree print: {e}", source=self.task_name)
+                await self.sleep(5)  # Wait before retrying
