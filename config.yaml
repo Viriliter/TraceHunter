@@ -86,8 +86,15 @@ whitelist:
 # Detection Settings
 detection:
   entropy_threshold: 7.0  # Files with entropy above this are flagged
-  file_operation_threshold: 100  # Number of file ops per second to trigger alert
+  file_operation_threshold: 50  # Number of file ops per second to trigger alert
+  rapid_deletion_threshold: 20  # Number of deletions in time window to trigger alert
+  time_window_seconds: 10  # Time window for behavioral analysis
+  suspicion_score_alert_threshold: 70.0  # Score threshold to generate alerts
   enable_machine_learning: false
+
+  # Process tree settings
+  process_tree_cleanup_interval: 300  # Cleanup dead processes every 5 minutes
+  max_events_per_process: 1000  # Maximum events tracked per process
 
 # Response Settings
 response:
@@ -111,4 +118,3 @@ development:
   debug_mode: true
   reload_on_change: false
   generate_test_data: true
-

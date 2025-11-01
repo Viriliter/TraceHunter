@@ -152,7 +152,7 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
                     }
 
                     socketio.emit('monitor_event', monitor_event_obj, namespace='/')
-                    LogManager().trace(f"Monitor event: {provider} - {activity} from {process_name}")
+                    #LogManager().trace(f"Monitor event: {provider} - {activity} from {process_name}")
 
         loop.run_until_complete(listen_alerts())
 

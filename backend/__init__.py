@@ -14,6 +14,7 @@ from backend.core.task_manager import TaskManager
 from backend.core.message_broker import MessageBroker
 
 from backend.controller.monitor_handler import MonitorHandler
+from backend.controller.detection_engine import DetectionEngine
 
 from backend.monitors.filesystem_monitor import FilesystemMonitor
 from backend.monitors.io_monitor import IOMonitor
@@ -55,6 +56,7 @@ def run_async_tasks():
     # Always-enabled core tasks (Handlers and Executors)
     core_tasks = {
         "MonitorHandler": MonitorHandler,
+        "DetectionEngine": DetectionEngine,
         "Executor": Executor,
     }
 
