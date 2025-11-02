@@ -9,6 +9,7 @@ import subprocess
 import re
 
 import pywintrace
+from etw import evntrace as et
 
 from backend.core.exceptions import *
 
@@ -54,14 +55,18 @@ def ENSURE_ADMIN_PRIVILEGES() -> None:
         THROW_EXCEPTION(PrivilegeElevationError("Process is not running with admin privileges"))
 
 def resolve_provider(provider_name: str) -> pywintrace.GUID:
+    # Remove any suffix after '/' in provider name (e.g., "Microsoft-Windows-Sysmon/Operational")
+    if provider_name.__contains__('/'):
+        provider_name = provider_name.split('/')[0]
+
     result = subprocess.run(
         ["logman", "query", "providers", provider_name],
         capture_output=True, text=True
     )
-    match = re.search(r"\{[0-9A-Fa-f\-]+\}", result.stdout, re.IGNORECASE)
+    match = re.search(r"\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}}", result.stdout, re.IGNORECASE)
     return pywintrace.GUID(f"{match.group(0).upper()}") if match else None
 
-def create_provider(provider_name: str, any_keywords=0x10, level=5) -> Optional[pywintrace.ProviderInfo]:
+def create_provider(provider_name: str, any_keywords=None, level=et.TRACE_LEVEL_INFORMATION) -> Optional[pywintrace.ProviderInfo]:
     guid = resolve_provider(provider_name)
     if guid is None:
         THROW_EXCEPTION(ProviderResolutionError(f"ETW provider '{provider_name}' not found"))

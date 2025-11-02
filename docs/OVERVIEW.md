@@ -51,15 +51,13 @@ Example Event:
 ## 1.3 Event Providers:
 Providers are components responsible for generating events. Each provider focuses on a specific aspect of system.
 
-- FilesystemMonitor [EventType: MONITOR]
-- ProcessMonitor [EventType: MONITOR]
-- RegistryMonitor [EventType: MONITOR]
-- NetworkMonitor [EventType: MONITOR]
-- IOMonitor [EventType: MONITOR]
-
-- DetectionEngine [EventType: SYSTEM]
-
-- AlertHandler [EventType: ALERT]
+- FilesystemMonitor `EventType: MONITOR`
+- ProcessMonitor `EventType: MONITOR`
+- RegistryMonitor `EventType: MONITOR`
+- NetworkMonitor `EventType: MONITOR`
+- IOMonitor `EventType: MONITOR`
+- DetectionEngine `EventType: SYSTEM`
+- AlertHandler `EventType: ALERT`
 
 ## 1.4 Monitor Events:
 The monitoring components generate events that capture various system activities relevant to ransomware detection. They 
@@ -99,7 +97,7 @@ Example Monitor Event:
 Each monitoring component generates events with specific `payload`, as outlined in the sections 
 below.
 
-### 1.4.1 File System Activity [ProviderName: FilesystemMonitor]
+### 1.4.1 File System Activity `ProviderName: FilesystemMonitor`
 FilesystemMonitor monitors various file system activities that are commonly associated with ransomware behavior.
 Following are the key activities monitored:
 
@@ -196,7 +194,7 @@ activity: RansomNoteCreated
 details:
 - `file_path` [string] Path of the created ransom note file (e.g., C:\Users\User\Desktop\README.txt)
 
-### 1.4.2 Process Activity [ProviderName: ProcessMonitor]
+### 1.4.2 Process Activity `ProviderName: ProcessMonitor`
 This section monitors various process-related activities that may indicate ransomware behavior.
 
 #### 1.4.2.1 Process Creation Rate
@@ -250,7 +248,7 @@ details:
 - `process_id_` [int] Identifier of the process (e.g., 6789)
 - `escalation_method` [string] Method used for privilege escalation (e.g., token manipulation)
 
-### 1.4.3 Registry Activity [ProviderName: RegistryMonitor]
+### 1.4.3 Registry Activity `ProviderName: RegistryMonitor`
 This section monitors various registry activities that may indicate ransomware behavior.
 
 #### 1.4.3.1 Registry Write
@@ -271,7 +269,7 @@ activity: SystemRestoreRemoval
 details:
 - `RestorePointID` [string] Identifier of the removed restore point (e.g., {abcdef12-3456-7890-abcd-ef1234567890})
 
-### 1.4.4 Network Activity [ProviderName: NetworkMonitor]
+### 1.4.4 Network Activity `ProviderName: NetworkMonitor`
 This section monitors various network activities that may indicate ransomware behavior.
 
 #### 1.4.4.1  Outbound Connection
@@ -301,7 +299,7 @@ details:
 - `destination_port` [int] Port number of the outbound connection (e.g., 8080)
 - `protocol` [string] Protocol used for the connection (e.g., UDP)
 
-### 1.4.5 IO Activity [ProviderName: IOMonitor]
+### 1.4.5 IO Activity `ProviderName: IOMonitor`
 This section monitors various input/output activities that may indicate ransomware behavior.
 
 #### 1.4.5.1 High CPU Utilization
@@ -326,12 +324,12 @@ Alert events are generated when the detection logic identifies potential ransomw
 the monitored events. These alerts provide insights into the nature of the detected activity and the involved 
 components.
 
-- `RansomwareActivityDetected` [EventType: ALERT]
-- `SuspiciousFileSystem Activity` [EventType: ALERT]
-- `SuspiciousProcessActivity` [EventType: ALERT]
-- `SuspiciousRegistryActivity` [EventType: ALERT]
-- `SuspiciousNetworkActivity` [EventType: ALERT]
-- `SuspiciousIOActivity` [EventType: ALERT]
+- RansomwareActivityDetected `EventType: ALERT`
+- SuspiciousFileSystemActivity `EventType: ALERT`
+- SuspiciousProcessActivity `EventType: ALERT`
+- SuspiciousRegistryActivity `EventType: ALERT`
+- SuspiciousNetworkActivity `EventType: ALERT`
+- SuspiciousIOActivity `EventType: ALERT`
 
 Example Alert Event:
 ```json
@@ -362,26 +360,26 @@ Example Alert Event:
 AlertHandler generates events with specific `payload` fields according to the type of alert being generated, as outlined
 in the sections below.
 
-### 1.5.1 Ransomware Activity Detected [ProviderName: AlertHandler]
+### 1.5.1 Ransomware Activity Detected `ProviderName: AlertHandler`
 This alert indicates that the detection logic has identified behavior consistent with ransomware activity.
 
-### 1.5.2 Suspicious File System Activity [ProviderName: AlertHandler]
+### 1.5.2 Suspicious File System Activity `ProviderName: AlertHandler`
 This alert indicates that suspicious file system activities have been detected that may be indicative of ransomware 
 behavior.
 
-### 1.5.3 Suspicious Process Activity [ProviderName: AlertHandler]
+### 1.5.3 Suspicious Process Activity `ProviderName: AlertHandler`
 This alert indicates that suspicious process-related activities have been detected that may be indicative of ransomware 
 behavior.
 
-### 1.5.4 Suspicious Registry Activity [ProviderName: AlertHandler]
+### 1.5.4 Suspicious Registry Activity `ProviderName: AlertHandler`
 This alert indicates that suspicious registry activities have been detected that may be indicative of ransomware 
 behavior.
 
-### 1.5.5 Suspicious Network Activity [ProviderName: AlertHandler]
+### 1.5.5 Suspicious Network Activity `ProviderName: AlertHandler`
 This alert indicates that suspicious network activities have been detected that may be indicative of ransomware 
 behavior.
 
-### 1.5.6 Suspicious IO Activity [ProviderName: AlertHandler]
+### 1.5.6 Suspicious IO Activity `ProviderName: AlertHandler`
 This alert indicates that suspicious input/output activities have been detected that may be indicative of ransomware 
 behavior.
 
@@ -465,7 +463,7 @@ of ransomware activity. For example, a rule may specify that a high rate of file
 changes and network connections to known malicious IPs within a short time frame should trigger an alert.
 
 #### 2.1.2.1 Rule Category 1: Core Encryption & Sabotage
-##### 2.1.2.1.1: The "Blitzkrieg" Encryption (Critical)
+##### 2.1.2.1.1: The "Blitzkrieg" Encryption `Thread Level: Critical`
 
 Description: Catches ransomware that encrypts files as fast as possible without prior system interaction.
 
@@ -480,7 +478,7 @@ CONFIDENCE: CRITICAL
 
 MITIGATION: Immediate process termination and host isolation.
 
-##### 2.1.2.1.2: The "Silent Preparation" (High)
+##### 2.1.2.1.2: The "Silent Preparation" `Thread Level: High`
 
 Description: Detects the disabling of system recovery before any encryption begins, a major red flag.
 
@@ -495,7 +493,7 @@ CONFIDENCE: HIGH
 
 MITIGATION: Terminate the entire process tree and alert.
 
-##### 2.1.2.1.3: The "Bootstrap & Destroy" (High)
+##### 2.1.2.1.3: The "Bootstrap & Destroy" `Thread Level: High`
 
 Description: Catches staged ransomware where a dropper/unpacker process launches the real payload.
 
@@ -510,7 +508,7 @@ CORRELATION: Process ancestry -> Process image verification -> File system activ
 CONFIDENCE: HIGH
 
 #### 2.1.2.2 Rule Category 2: Defense Evasion & Stealth
-##### 2.1.2.2.1: The "Living Off the Land" (LotL) Ransomware (Medium-High)
+##### 2.1.2.2.1: The "Living Off the Land" (LotL) Ransomware `Thread Level: Medium-High`
 
 Description: Detects ransomware that uses built-in system tools (like Windows PowerShell or bitsadmin) for malicious 
 purposes, making it harder to distinguish from admin activity.
@@ -527,7 +525,7 @@ CORRELATION: Process ancestry & command-line analysis -> File system activity.
 
 CONFIDENCE: MEDIUM-HIGH (Prone to false positives, requires careful tuning).
 
-##### 2.1.2.2.2: The "Process Masquerading" (High)
+##### 2.1.2.2.2: The "Process Masquerading" `Thread Level: High`
 
 Description: Catches ransomware that renames its executable to mimic a legitimate system process.
 
@@ -544,7 +542,7 @@ CORRELATION: Process image path analysis -> File I/O & API monitoring.
 
 CONFIDENCE: HIGH
 
-##### 2.1.2.2.3: The "Timestomping" Indicator (Medium)
+##### 2.1.2.2.3: The "Timestomping" Indicator `Thread Level: Medium`
 
 Description: Some ransomware modifies file timestamps to hide its tracks. This is a strong behavioral indicator.
 
@@ -557,7 +555,7 @@ CORRELATION: File system metadata events -> File content events for the same PID
 CONFIDENCE: MEDIUM (Could be backup software, but highly suspicious in this context).
 
 #### 2.1.2.3 Rule Category 3: Discovery & Lateral Movement
-##### 2.1.2.3.1: The "Reconnaissance before the Storm" (Medium)
+##### 2.1.2.3.1: The "Reconnaissance before the Storm" `Thread Level: Medium`
 
 Description: Detects the common ransomware behavior of first enumerating files and network shares to understand the 
 scope of the attack.
@@ -572,7 +570,7 @@ CORRELATION: File system read pattern -> File system write pattern for the same 
 
 CONFIDENCE: MEDIUM-HIGH
 
-##### 2.1.2.3.2: The "Network Spider" (High)
+##### 2.1.2.3.2: The "Network Spider" `Thread Level: High`
 
 Description: Catches ransomware that encrypts network drives, which often requires first discovering them.
 
@@ -586,7 +584,7 @@ CORRELATION: File system monitor (path analysis) -> Entropy analysis for the sam
 CONFIDENCE: HIGH
 
 #### 2.1.2.4 Rule Category 4: Impact & Extortion
-##### 2.1.2.4.1: The "Double Extortion" Fulfillment (Critical)
+##### 2.1.2.4.1: The "Double Extortion" Fulfillment `Thread Level: Critical`
 
 Description: The definitive rule for ransomware that steals data before encrypting.
 
@@ -600,7 +598,7 @@ CORRELATION: Network egress monitoring -> File system encryption activity for th
 
 CONFIDENCE: CRITICAL
 
-##### 2.1.2.4.2: The "Ransom Note Deployment" (High)
+##### 2.1.2.4.2: The "Ransom Note Deployment" `Thread Level: High`
 
 Description: Detects the act of dropping the ransom note, which is a clear and final sign of ransomware.
 
@@ -613,7 +611,7 @@ CORRELATION: File system creation events (specific filenames) -> Entropy analysi
 
 CONFIDENCE: HIGH (This is often the last event before the user sees the ransom demand).
 
-##### 2.1.2.4.3: The "Wallpaper Change" (High)
+##### 2.1.2.4.3: The "Wallpaper Change" `Thread Level: High`
 
 Description: Catches ransomware that changes the desktop wallpaper to display the ransom note.
 
@@ -843,9 +841,9 @@ as whitelisting known good processes and requiring multiple high-confidence indi
 actions. To prevent false positives from causing unnecessary disruptions, for high-impact actions like host isolation, 
 the system requires multiple high-confidence indicators from at least TWO different rule categories before proceeding.
 
-- Process Whitelist: Critical system processes and approved applications
-- User Acknowledgment: For medium-confidence alerts, prompt user for confirmation (if time permits)
-- Rollback Capability: Ability to reverse network blocks and restore quarantined files
+- `Process Whitelist` Critical system processes and approved applications
+- `User Acknowledgment` For medium-confidence alerts, prompt user for confirmation (if time permits)
+- `Rollback Capability` Ability to reverse network blocks and restore quarantined files
 
 # 3. MONITORING AND MAINTENANCE
 The event architecture includes monitoring and maintenance components to ensure the reliability and performance of the 

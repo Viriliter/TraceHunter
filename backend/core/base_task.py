@@ -1,8 +1,78 @@
 import asyncio
 from abc import abstractmethod
-from typing import final
+from typing import final, Callable, Optional, Any
+from functools import wraps
 
 from backend.core.message_broker import MessageBroker
+
+def handle_errors(max_errors: int = 100, log_interval: int = 50, log_first_n: int = 10):
+    """
+    Decorator to handle consecutive errors in a method.
+    Stops the task if too many consecutive errors occur.
+    Resets error counter on successful execution.
+
+    Args:
+        max_errors: Maximum number of consecutive errors before stopping task
+        log_interval: Log every N-th error after log_first_n
+        log_first_n: Log first N errors individually
+
+    Usage:
+        @handle_errors(max_errors=100)
+        def resolve_event(self, event):
+            # Your code that might fail
+            pass
+    """
+    def decorator(func: Callable) -> Callable:
+        func_name = func.__name__
+
+        @wraps(func)
+        def wrapper(self, *args, **kwargs) -> Optional[Any]:
+            # Initialize error counter for this function if needed
+            if not hasattr(self, '_error_counters'):
+                self._error_counters = {}
+            if func_name not in self._error_counters:
+                self._error_counters[func_name] = 0
+
+            try:
+                result = func(self, *args, **kwargs)
+                # Success - reset error counter
+                if self._error_counters[func_name] > 0:
+                    from backend.utils.logging import LogManager
+                    LogManager.get().debug(
+                        f"{func_name}: Recovered from errors. Error counter reset.",
+                        source=self.task_name
+                    )
+                self._error_counters[func_name] = 0
+                return result
+            except Exception as err:
+                self._error_counters[func_name] += 1
+                error_count = self._error_counters[func_name]
+
+                # Log error based on configuration
+                from backend.utils.logging import LogManager
+                if error_count <= log_first_n or error_count % log_interval == 0:
+                    LogManager.get().error(
+                        f"{func_name} failed (error #{error_count}): {type(err).__name__}: {str(err)}",
+                        source=self.task_name
+                    )
+
+                # Check if we should stop the task
+                if not hasattr(self, '_stopped_by_errors'):
+                    self._stopped_by_errors = False
+
+                if error_count >= max_errors and not self._stopped_by_errors:
+                    self._stopped_by_errors = True
+                    LogManager.get().error(
+                        f"Too many consecutive errors in {func_name} ({error_count}). Stopping {self.task_name} task.",
+                        source=self.task_name
+                    )
+                    self.stop()
+
+                return None
+
+        return wrapper
+    return decorator
+
 
 class BaseTask():
     task_name = "BaseTask"
@@ -14,6 +84,9 @@ class BaseTask():
         self._running = False
         self._task_manager_ref = None
         self._async_task_ref = None
+        # Error tracking for decorator
+        self._error_counters = {}  # {function_name: error_count}
+        self._stopped_by_errors = False
 
     @final
     async def run(self) -> None:

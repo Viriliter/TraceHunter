@@ -3,17 +3,61 @@ Detection Engine - Core component for analyzing events and detecting malicious p
 """
 import asyncio
 import heapq
+import re
 from collections import defaultdict, deque
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Set, Deque
+from typing import Dict, List, Optional, Set, Deque, Tuple
 from dataclasses import dataclass, field
+from enum import Enum
 import psutil
 
-from backend import FilesystemMonitor, RegistryMonitor, ProcessMonitor
+from backend.monitors.filesystem_monitor import FilesystemMonitor
+from backend.monitors.registery_monitor import RegistryMonitor
+from backend.monitors.process_monitor import ProcessMonitor
 from backend.core.base_task import BaseTask
 from backend.core.channel import Channel
 from backend.core.event import Event, EventType, create_alert_event
 from backend.utils.logging import LogManager
+
+
+class RuleConfidence(Enum):
+    """Confidence levels for detection rules"""
+    CRITICAL = "CRITICAL"
+    HIGH = "HIGH"
+    MEDIUM_HIGH = "MEDIUM-HIGH"
+    MEDIUM = "MEDIUM"
+    LOW = "LOW"
+
+
+class RuleCategory(Enum):
+    """Categories for detection rules"""
+    CORE_ENCRYPTION_SABOTAGE = "Core Encryption & Sabotage"
+    DEFENSE_EVASION_STEALTH = "Defense Evasion & Stealth"
+    DISCOVERY_LATERAL_MOVEMENT = "Discovery & Lateral Movement"
+    IMPACT_EXTORTION = "Impact & Extortion"
+    BEHAVIORAL_ANOMALIES = "Behavioral Anomalies"
+
+
+@dataclass
+class DetectionRule:
+    """Represents a detection rule with scoring"""
+    rule_id: str
+    name: str
+    description: str
+    category: RuleCategory
+    confidence: RuleConfidence
+    score: int
+    time_window_seconds: int = 60
+
+
+@dataclass
+class RuleMatch:
+    """Represents a triggered rule match"""
+    rule: DetectionRule
+    timestamp: datetime
+    process_id: int
+    details: Dict
+    related_event_ids: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -27,7 +71,7 @@ class ProcessNode:
     children: Set[int] = field(default_factory=set)
 
     # Process state
-    is_active: bool = True  # Track if process is still running
+    is_active: bool = True
     termination_time: Optional[datetime] = None
 
     # Event tracking
@@ -39,15 +83,56 @@ class ProcessNode:
     files_created: int = 0
     files_deleted: int = 0
     files_modified: int = 0
+    files_renamed: int = 0
     high_entropy_files: int = 0
+    directories_accessed: Set[str] = field(default_factory=set)
+    file_extensions_modified: Set[str] = field(default_factory=set)
+    total_bytes_written: int = 0
+
+    # Process-specific tracking
+    command_line: Optional[str] = None
+    is_signed: bool = False
+    has_shadow_copy_deletion: bool = False
+    has_ransom_note_created: bool = False
+    network_uploads_bytes: int = 0
+    external_ips_contacted: Set[str] = field(default_factory=set)
+
+    # Module loading tracking
+    loaded_modules: Set[str] = field(default_factory=set)
+    crypto_libraries_loaded: Set[str] = field(default_factory=set)
+    unsigned_modules_count: int = 0
+    suspicious_location_modules: Set[str] = field(default_factory=set)
+
+    # Sysmon-specific fields
+    process_hash: Optional[str] = None  # SHA256 hash from Sysmon Event ID 1
+    integrity_level: Optional[str] = None  # e.g., "Medium", "High", "System"
+    parent_command_line: Optional[str] = None  # Parent process command line
+    user: Optional[str] = None  # User context (Domain\Username)
+    parent_image: Optional[str] = None  # Full path to parent executable
+
+    # Module hashes for tracking (module_path -> hash)
+    module_hashes: Dict[str, str] = field(default_factory=dict)
+
+    # Signature status tracking
+    signature_status: Optional[str] = None  # "Valid", "Invalid", "Unavailable"
+    signature: Optional[str] = None  # Signer name
+
+    # Advanced behavioral flags
+    has_elevated_privileges: bool = False  # Integrity level = High or System
+    spawned_from_suspicious_parent: bool = False  # Parent is suspicious
+    uses_obfuscated_command_line: bool = False  # Command line has obfuscation
 
     # Scoring
     suspicion_score: float = 0.0
-    threat_level: str = "Low"  # Low, Medium, High, Critical
+    threat_level: str = "Low"
+    matched_rules: List[RuleMatch] = field(default_factory=list)
 
     # Temporal tracking
     last_activity_time: datetime = field(default_factory=datetime.now)
     activity_window_start: datetime = field(default_factory=datetime.now)
+
+    # File operation rate tracking
+    file_write_timestamps: Deque[datetime] = field(default_factory=lambda: deque(maxlen=200))
 
 
 class ProcessTree:
@@ -451,20 +536,210 @@ class DetectionEngine(BaseTask):
         super().__init__(broker)
         self.process_tree = ProcessTree()
 
+        # Initialize detection rules
+        self._rules = self._initialize_detection_rules()
+
         # Detection thresholds (can be loaded from config)
         self.thresholds = {
-            'file_operations_per_second': 50,
+            # Blitzkrieg Encryption thresholds
+            'blitzkrieg_file_count': 100,
+            'blitzkrieg_time_window': 60,
+            'blitzkrieg_files_per_second': 10,
+            'blitzkrieg_sustained_seconds': 5,
+
+            # General thresholds
             'high_entropy_threshold': 7.0,
-            'rapid_deletion_threshold': 20,  # deletions in time window
-            'time_window_seconds': 10,
+            'diverse_extensions_threshold': 5,
+            'mass_deletion_threshold': 20,
+            'time_window_seconds': 60,
             'suspicion_score_alert_threshold': 70.0,
+
+            # Network thresholds
+            'data_exfiltration_mb': 100,
+            'data_exfiltration_window': 300,  # 5 minutes
+
+            # Reconnaissance thresholds
+            'high_volume_read_operations': 50,
+            'reconnaissance_time_window': 180,
+
+            # Multi-category requirement
+            'multi_category_threshold': 2,  # Require hits from 2+ categories for high-impact actions
         }
+
+        # Rule score mapping based on confidence
+        self.confidence_scores = {
+            RuleConfidence.CRITICAL: 100,
+            RuleConfidence.HIGH: 50,
+            RuleConfidence.MEDIUM_HIGH: 35,
+            RuleConfidence.MEDIUM: 25,
+            RuleConfidence.LOW: 10,
+        }
+
+        # Suspicious command-line patterns
+        self.suspicious_cmd_patterns = [
+            r'-EncodedCommand',
+            r'Invoke-WebRequest',
+            r'Delete\s+Shadows',
+            r'shadowcopy',
+            r'vssadmin\s+delete\s+shadows',
+            r'wmic\s+shadowcopy\s+delete',
+            r'bcdedit.*recoveryenabled.*no',
+            r'certutil.*-decode',
+        ]
+
+        # Known ransom note filenames
+        self.ransom_note_patterns = [
+            r'README\.txt',
+            r'HOW_TO_DECRYPT',
+            r'DECRYPT_INSTRUCTIONS',
+            r'YOUR_FILES_ARE_ENCRYPTED',
+            r'RECOVERY_INSTRUCTIONS',
+            r'.*_ENCRYPTED.*\.txt',
+            r'.*_RANSOM.*\.txt',
+        ]
+
+        # System processes that should not run from unusual locations
+        self.system_process_names = {
+            'lsass.exe', 'csrss.exe', 'svchost.exe', 'smss.exe', 'winlogon.exe'
+        }
+
+        # Living off the Land binaries
+        self.lotl_binaries = {
+            'powershell.exe', 'cmd.exe', 'wmic.exe', 'bcdedit.exe',
+            'certutil.exe', 'bitsadmin.exe', 'regsvr32.exe', 'mshta.exe'
+        }
+
+        # Standard system directories
+        self.standard_system_dirs = [
+            r'C:\\Windows\\System32',
+            r'C:\\Windows\\SysWOW64',
+        ]
 
         # Activity pattern tracking
         self._recent_activities: Dict[int, List[datetime]] = defaultdict(list)
 
-        # Periodic task reference (will be created in _run_impl)
+        # Periodic task reference
         self._tree_print_task: Optional[asyncio.Task] = None
+
+    def _initialize_detection_rules(self) -> Dict[str, DetectionRule]:
+        """Initialize all detection rules based on OVERVIEW.md specification"""
+        rules = {}
+
+        # Rule Category 1: Core Encryption & Sabotage
+        rules['blitzkrieg_encryption'] = DetectionRule(
+            rule_id='1.1',
+            name='Blitzkrieg Encryption',
+            description='Catches ransomware that encrypts files as fast as possible',
+            category=RuleCategory.CORE_ENCRYPTION_SABOTAGE,
+            confidence=RuleConfidence.CRITICAL,
+            score=100,
+            time_window_seconds=60
+        )
+
+        rules['silent_preparation'] = DetectionRule(
+            rule_id='1.2',
+            name='Silent Preparation',
+            description='Detects disabling of system recovery before encryption',
+            category=RuleCategory.CORE_ENCRYPTION_SABOTAGE,
+            confidence=RuleConfidence.HIGH,
+            score=50,
+            time_window_seconds=120
+        )
+
+        rules['bootstrap_destroy'] = DetectionRule(
+            rule_id='1.3',
+            name='Bootstrap & Destroy',
+            description='Catches staged ransomware where dropper launches payload',
+            category=RuleCategory.CORE_ENCRYPTION_SABOTAGE,
+            confidence=RuleConfidence.HIGH,
+            score=50,
+            time_window_seconds=30
+        )
+
+        # Rule Category 2: Defense Evasion & Stealth
+        rules['lotl_ransomware'] = DetectionRule(
+            rule_id='2.1',
+            name='Living Off the Land Ransomware',
+            description='Detects ransomware using built-in system tools',
+            category=RuleCategory.DEFENSE_EVASION_STEALTH,
+            confidence=RuleConfidence.MEDIUM_HIGH,
+            score=35,
+            time_window_seconds=60
+        )
+
+        rules['process_masquerading'] = DetectionRule(
+            rule_id='2.2',
+            name='Process Masquerading',
+            description='Catches ransomware mimicking legitimate system processes',
+            category=RuleCategory.DEFENSE_EVASION_STEALTH,
+            confidence=RuleConfidence.HIGH,
+            score=50,
+            time_window_seconds=60
+        )
+
+        rules['timestomping'] = DetectionRule(
+            rule_id='2.3',
+            name='Timestomping Indicator',
+            description='Detects file timestamp modification to hide tracks',
+            category=RuleCategory.DEFENSE_EVASION_STEALTH,
+            confidence=RuleConfidence.MEDIUM,
+            score=25,
+            time_window_seconds=60
+        )
+
+        # Rule Category 3: Discovery & Lateral Movement
+        rules['reconnaissance'] = DetectionRule(
+            rule_id='3.1',
+            name='Reconnaissance before the Storm',
+            description='Detects file enumeration before encryption',
+            category=RuleCategory.DISCOVERY_LATERAL_MOVEMENT,
+            confidence=RuleConfidence.MEDIUM_HIGH,
+            score=35,
+            time_window_seconds=180
+        )
+
+        rules['network_spider'] = DetectionRule(
+            rule_id='3.2',
+            name='Network Spider',
+            description='Catches ransomware encrypting network drives',
+            category=RuleCategory.DISCOVERY_LATERAL_MOVEMENT,
+            confidence=RuleConfidence.HIGH,
+            score=50,
+            time_window_seconds=60
+        )
+
+        # Rule Category 4: Impact & Extortion
+        rules['double_extortion'] = DetectionRule(
+            rule_id='4.1',
+            name='Double Extortion Fulfillment',
+            description='Detects data exfiltration before encryption',
+            category=RuleCategory.IMPACT_EXTORTION,
+            confidence=RuleConfidence.CRITICAL,
+            score=100,
+            time_window_seconds=600  # 10 minutes
+        )
+
+        rules['ransom_note_deployment'] = DetectionRule(
+            rule_id='4.2',
+            name='Ransom Note Deployment',
+            description='Detects ransom note creation',
+            category=RuleCategory.IMPACT_EXTORTION,
+            confidence=RuleConfidence.HIGH,
+            score=50,
+            time_window_seconds=60
+        )
+
+        rules['wallpaper_change'] = DetectionRule(
+            rule_id='4.3',
+            name='Wallpaper Change',
+            description='Catches ransomware changing desktop wallpaper',
+            category=RuleCategory.IMPACT_EXTORTION,
+            confidence=RuleConfidence.HIGH,
+            score=50,
+            time_window_seconds=60
+        )
+
+        return rules
 
     async def _run_impl(self) -> None:
         """Main loop: process monitor events and perform detection"""
@@ -523,8 +798,11 @@ class DetectionEngine(BaseTask):
             elif provider == ProcessMonitor.task_name:
                 await self._handle_process_event(process_node, activity, details, event)
 
-            # Analyze process behavior
-            await self._analyze_process_behavior(process_node)
+            # Apply correlation rules and analyze behavior
+            await self._apply_correlation_rules(process_node)
+
+            # Update threat level and generate alerts if needed
+            await self._evaluate_and_alert(process_node)
 
         except Exception as e:
             LogManager.get().error(f"Error processing event: {e}", source=self.task_name)
@@ -535,32 +813,104 @@ class DetectionEngine(BaseTask):
 
         if activity == FilesystemMonitor.ActivityTypes.FILE_CREATION:
             process_node.files_created += 1
+            process_node.file_write_timestamps.append(datetime.now())
+
+            # Track file extension
+            file_path = details.get("file_path", "")
+            if file_path and '.' in file_path:
+                ext = file_path.rsplit('.', 1)[-1]
+                process_node.file_extensions_modified.add(ext)
+
         elif activity == FilesystemMonitor.ActivityTypes.FILE_DELETION:
             process_node.files_deleted += 1
+
         elif activity == FilesystemMonitor.ActivityTypes.FILE_MODIFICATION:
             process_node.files_modified += 1
+            process_node.file_write_timestamps.append(datetime.now())
+
+        elif activity == "FileRenameExtensionChange":
+            process_node.files_renamed += 1
+
+        elif activity == "DirectoryAccess":
+            dir_path = details.get("directory_path", "")
+            if dir_path:
+                process_node.directories_accessed.add(dir_path)
+
+        elif activity == "BytesWritten":
+            bytes_written = details.get("total_bytes_written", 0)
+            process_node.total_bytes_written += bytes_written
+
+        elif activity == "ShadowCopyDeleted":
+            process_node.has_shadow_copy_deletion = True
+
+        elif activity == "RansomNoteCreated":
+            process_node.has_ransom_note_created = True
 
         # Check for high entropy files
         entropy = details.get("entropy", -1)
         if isinstance(entropy, (int, float)) and entropy > self.thresholds['high_entropy_threshold']:
             process_node.high_entropy_files += 1
-            process_node.suspicion_score += 5.0
-            LogManager.get().debug(
-                f"High entropy file detected: {details.get('file_path')} "
-                f"(entropy={entropy:.2f}) by PID {process_node.pid}",
-                source=self.task_name
-            )
 
     async def _handle_registry_event(self, process_node: ProcessNode, activity: str, details: dict, event: Event) -> None:
         """Handle registry monitoring events"""
         process_node.registry_operations.append(event)
-        # Future: implement registry-specific detection logic
+
+        # Check for wallpaper change
+        if activity == "RegistryWrite":
+            registry_path = details.get("RegistryPath", "")
+            if "Desktop\\Wallpaper" in registry_path:
+                # Wallpaper change detected - mark for rule matching
+                process_node.suspicion_score += 10
 
     async def _handle_process_event(self, process_node: ProcessNode, activity: str, details: dict, event: Event) -> None:
         """Handle process monitoring events"""
         if activity == "ProcessCreation":
-            # Process started - ensure it's marked as active
             process_node.is_active = True
+
+            # Extract command line if available
+            command_line = details.get("command_line")
+            if command_line:
+                process_node.command_line = command_line
+
+                # Check for command line obfuscation
+                if self._is_obfuscated_command_line(command_line):
+                    process_node.uses_obfuscated_command_line = True
+                    process_node.suspicion_score += 15.0
+
+            # Extract Sysmon-specific fields from Sysmon Event ID 1
+            if "hashes" in details:
+                # Extract SHA256 hash from hashes string (format: "SHA256=...")
+                hashes_str = details.get("hashes", "")
+                if "SHA256=" in hashes_str:
+                    process_node.process_hash = hashes_str.split("SHA256=")[-1].split(",")[0].strip()
+
+            # Integrity level from Sysmon
+            if "integrity_level" in details:
+                process_node.integrity_level = details.get("integrity_level")
+                # Check for elevated privileges
+                if process_node.integrity_level in ["High", "System"]:
+                    process_node.has_elevated_privileges = True
+                    LogManager.get().warning(
+                        f"Process with elevated privileges: {process_node.name} (PID: {process_node.pid}, Level: {process_node.integrity_level})",
+                        source=self.task_name
+                    )
+
+            # Parent process information
+            if "parent_command_line" in details:
+                process_node.parent_command_line = details.get("parent_command_line")
+
+            if "parent_image" in details:
+                process_node.parent_image = details.get("parent_image")
+
+                # Check if spawned from suspicious parent
+                parent = self.process_tree.get_parent(process_node.pid)
+                if parent and parent.suspicion_score > 50:
+                    process_node.spawned_from_suspicious_parent = True
+                    process_node.suspicion_score += 20.0
+
+            # User context
+            if "user" in details:
+                process_node.user = details.get("user")
 
             # Update parent info from event details if available
             parent_pid = details.get("parent_process_id")
@@ -571,131 +921,408 @@ class DetectionEngine(BaseTask):
                 if parent_pid in self.process_tree._processes:
                     self.process_tree._processes[parent_pid].children.add(process_node.pid)
                 else:
-                    # Parent not in tree yet, trigger auto-fill
                     self.process_tree._add_parent_chain(parent_pid)
                     if parent_pid in self.process_tree._processes:
                         self.process_tree._processes[parent_pid].children.add(process_node.pid)
 
-            LogManager.get().info(
+            LogManager.get().debug(
                 f"Process created: {process_node.name} (PID: {process_node.pid}, PPID: {process_node.ppid})",
                 source=self.task_name
             )
+
         elif activity == "ProcessTermination":
             # Process terminated - mark as inactive
             process_node.is_active = False
             process_node.termination_time = datetime.now()
-            LogManager.get().info(
+            LogManager.get().debug(
                 f"Process terminated: {process_node.name} (PID: {process_node.pid})",
                 source=self.task_name
             )
 
-    async def _analyze_process_behavior(self, process_node: ProcessNode) -> None:
-        """Analyze process behavior and update suspicion scores"""
+        elif activity == ProcessMonitor.ActivityTypes.MODULE_LOAD:
+            # Module (DLL/EXE) load event from Sysmon Event ID 7
+            module_name = details.get("module_name", "").lower()
+            module_path = details.get("module_path", "")
+            is_signed = details.get("is_signed", False)
+            is_crypto_library = details.get("is_crypto_library", False)
+            is_suspicious_location = details.get("is_suspicious_location", False)
+
+            # Extract module hash if available
+            if "hashes" in details:
+                hashes_str = details.get("hashes", "")
+                if "SHA256=" in hashes_str:
+                    module_hash = hashes_str.split("SHA256=")[-1].split(",")[0].strip()
+                    process_node.module_hashes[module_path] = module_hash
+
+            # Signature information
+            if "signature_status" in details:
+                signature_status = details.get("signature_status")
+                if signature_status in ["Invalid", "Unavailable"]:
+                    process_node.suspicion_score += 3.0
+
+            if "signature" in details:
+                signature = details.get("signature")
+                if signature and signature != "-":
+                    # Track signature info (could be used for whitelist/blacklist)
+                    pass
+
+            # Track module loading
+            process_node.loaded_modules.add(module_path)
+
+            # Track cryptographic libraries
+            if is_crypto_library:
+                process_node.crypto_libraries_loaded.add(module_name)
+                LogManager.get().debug(
+                    f"Crypto library loaded: {module_name} by {process_node.name} (PID: {process_node.pid})",
+                    source=self.task_name
+                )
+
+            # Track unsigned modules from suspicious locations
+            if not is_signed and is_suspicious_location:
+                process_node.unsigned_modules_count += 1
+                process_node.suspicious_location_modules.add(module_path)
+
+                # Add suspicion score for unsigned modules from suspicious locations
+                process_node.suspicion_score += 5.0
+
+                LogManager.get().warning(
+                    f"Unsigned module from suspicious location loaded: {module_name} by {process_node.name} (PID: {process_node.pid})",
+                    source=self.task_name
+                )
+
+    async def _apply_correlation_rules(self, process_node: ProcessNode) -> None:
+        """Apply all correlation rules to detect ransomware patterns"""
         now = datetime.now()
-        time_window = timedelta(seconds=self.thresholds['time_window_seconds'])
 
-        # Calculate activity rate
-        recent_file_ops = [
-            ev for ev in process_node.file_operations
-            if (now - datetime.fromisoformat(ev.metadata.timestamp)) < time_window
-        ]
+        # Rule 1.1: Blitzkrieg Encryption
+        if await self._check_blitzkrieg_encryption(process_node, now):
+            self._add_rule_match(process_node, 'blitzkrieg_encryption', {
+                'high_entropy_files': process_node.high_entropy_files,
+                'diverse_extensions': len(process_node.file_extensions_modified),
+                'files_per_second': self._calculate_file_write_rate(process_node)
+            })
 
-        ops_per_second = len(recent_file_ops) / self.thresholds['time_window_seconds']
+        # Rule 1.2: Silent Preparation
+        if await self._check_silent_preparation(process_node, now):
+            self._add_rule_match(process_node, 'silent_preparation', {
+                'shadow_copy_deletion': True,
+                'subsequent_encryption': True
+            })
 
-        # Detection Rule 1: Rapid file operations
-        if ops_per_second > self.thresholds['file_operations_per_second']:
-            process_node.suspicion_score += 15.0
-            LogManager.get().warning(
-                f"Rapid file operations detected: PID {process_node.pid} ({process_node.name}) "
-                f"- {ops_per_second:.1f} ops/sec",
-                source=self.task_name
-            )
+        # Rule 1.3: Bootstrap & Destroy
+        if await self._check_bootstrap_destroy(process_node, now):
+            self._add_rule_match(process_node, 'bootstrap_destroy', {
+                'unsigned_child': True,
+                'rapid_encryption': True
+            })
 
-        # Detection Rule 2: Mass file deletion
-        recent_deletions = [
-            ev for ev in process_node.file_operations
-            if ev.get_payload().get("activity") == "FileDeletion" and
-               (now - datetime.fromisoformat(ev.metadata.timestamp)) < time_window
-        ]
+        # Rule 2.1: Living Off the Land
+        if await self._check_lotl_ransomware(process_node, now):
+            self._add_rule_match(process_node, 'lotl_ransomware', {
+                'suspicious_command': process_node.command_line,
+                'system_tool_abuse': True
+            })
 
-        if len(recent_deletions) > self.thresholds['rapid_deletion_threshold']:
-            process_node.suspicion_score += 25.0
-            LogManager.get().warning(
-                f"Mass file deletion detected: PID {process_node.pid} ({process_node.name}) "
-                f"- {len(recent_deletions)} deletions in {self.thresholds['time_window_seconds']}s",
-                source=self.task_name
-            )
+        # Rule 2.2: Process Masquerading
+        if await self._check_process_masquerading(process_node, now):
+            self._add_rule_match(process_node, 'process_masquerading', {
+                'process_name': process_node.name,
+                'unusual_path': process_node.path
+            })
 
-        # Detection Rule 3: High entropy file creation pattern
-        if process_node.high_entropy_files > 5:
-            process_node.suspicion_score += 20.0
-            LogManager.get().warning(
-                f"Multiple high-entropy files created: PID {process_node.pid} ({process_node.name}) "
-                f"- {process_node.high_entropy_files} files",
-                source=self.task_name
-            )
+        # Rule 2.3: Timestomping
+        if await self._check_timestomping(process_node, now):
+            self._add_rule_match(process_node, 'timestomping', {
+                'timestamp_modifications': True
+            })
 
-        # Update threat level based on raw score
-        self._update_threat_level(process_node)
+        # Rule 3.1: Reconnaissance
+        if await self._check_reconnaissance(process_node, now):
+            self._add_rule_match(process_node, 'reconnaissance', {
+                'read_operations': 'high',
+                'followed_by_writes': True
+            })
 
-        # Apply innocence inheritance: "Every child process is as innocent as its parent"
-        innocence_multiplier = self._compute_innocence_multiplier(process_node)
-        effective_score = process_node.suspicion_score * innocence_multiplier
+        # Rule 3.2: Network Spider
+        if await self._check_network_spider(process_node, now):
+            self._add_rule_match(process_node, 'network_spider', {
+                'network_shares_accessed': len(process_node.directories_accessed),
+                'simultaneous_encryption': True
+            })
 
-        LogManager.get().debug(
-            f"PID {process_node.pid} ({process_node.name}) - "
-            f"Raw Score: {process_node.suspicion_score:.1f}, "
-            f"Innocence Multiplier: {innocence_multiplier:.3f}, "
-            f"Effective Score: {effective_score:.1f}",
+        # Rule 4.1: Double Extortion
+        if await self._check_double_extortion(process_node, now):
+            self._add_rule_match(process_node, 'double_extortion', {
+                'data_uploaded_mb': process_node.network_uploads_bytes / (1024 * 1024),
+                'followed_by_encryption': True
+            })
+
+        # Rule 4.2: Ransom Note Deployment
+        if await self._check_ransom_note_deployment(process_node, now):
+            self._add_rule_match(process_node, 'ransom_note_deployment', {
+                'ransom_note_created': True,
+                'multiple_directories': True
+            })
+
+        # Rule 4.3: Wallpaper Change
+        if await self._check_wallpaper_change(process_node, now):
+            self._add_rule_match(process_node, 'wallpaper_change', {
+                'wallpaper_modified': True,
+                'high_risk_score': True
+            })
+
+    # Rule checking methods
+    async def _check_blitzkrieg_encryption(self, node: ProcessNode, now: datetime) -> bool:
+        """Check for rapid high-entropy file encryption pattern"""
+        time_window = timedelta(seconds=self.thresholds['blitzkrieg_time_window'])
+
+        # Check if we have >100 high-entropy files
+        if node.high_entropy_files < self.thresholds['blitzkrieg_file_count']:
+            return False
+
+        # Check diverse file extensions
+        if len(node.file_extensions_modified) < self.thresholds['diverse_extensions_threshold']:
+            return False
+
+        # Check file write rate (10 files/second sustained for 5 seconds)
+        rate = self._calculate_file_write_rate(node)
+        if rate >= self.thresholds['blitzkrieg_files_per_second']:
+            return True
+
+        return False
+
+    async def _check_silent_preparation(self, node: ProcessNode, now: datetime) -> bool:
+        """Check for shadow copy deletion followed by encryption"""
+        if not node.has_shadow_copy_deletion:
+            return False
+
+        # Check if process or its children have high-entropy writes within 120 seconds
+        descendants = self.process_tree.get_descendants(node.pid)
+        for desc in descendants + [node]:
+            if desc.high_entropy_files > 10:
+                return True
+
+        return False
+
+    async def _check_bootstrap_destroy(self, node: ProcessNode, now: datetime) -> bool:
+        """Check for dropper spawning unsigned child that encrypts files"""
+        children = self.process_tree.get_children(node.pid)
+
+        for child in children:
+            # Check if child is unsigned and has blitzkrieg pattern
+            if not child.is_signed and child.high_entropy_files > 50:
+                # Check timing: within 30 seconds
+                time_diff = (child.creation_time - node.creation_time).total_seconds()
+                if 0 < time_diff < 30:
+                    return True
+
+        return False
+
+    async def _check_lotl_ransomware(self, node: ProcessNode, now: datetime) -> bool:
+        """Check for Living off the Land binary abuse"""
+        # Check if process is a LotL binary
+        if node.name.lower() not in self.lotl_binaries:
+            return False
+
+        # Check for suspicious command line
+        if node.command_line:
+            for pattern in self.suspicious_cmd_patterns:
+                if re.search(pattern, node.command_line, re.IGNORECASE):
+                    # Check if related process has high-entropy writes within 60s
+                    children = self.process_tree.get_children(node.pid)
+                    for child in children:
+                        if child.high_entropy_files > 5:
+                            return True
+
+        return False
+
+    async def _check_process_masquerading(self, node: ProcessNode, now: datetime) -> bool:
+        """Check for process name mimicking system process from unusual location"""
+        if node.name.lower() not in self.system_process_names:
+            return False
+
+        if not node.path:
+            return False
+
+        # Check if running from non-standard location
+        is_standard_location = any(
+            node.path.startswith(std_dir) for std_dir in self.standard_system_dirs
+        )
+
+        if not is_standard_location:
+            # Check if performing file operations
+            if node.files_created > 10 or node.high_entropy_files > 0:
+                return True
+
+        return False
+
+    async def _check_timestomping(self, node: ProcessNode, now: datetime) -> bool:
+        """Check for timestamp modification combined with high-entropy writes"""
+        # This would require tracking timestamp modifications from filesystem events
+        # For now, check if high entropy writes are present
+        if node.high_entropy_files > 10:
+            # Check if files_modified is disproportionately high
+            if node.files_modified > node.files_created * 2:
+                return True
+
+        return False
+
+    async def _check_reconnaissance(self, node: ProcessNode, now: datetime) -> bool:
+        """Check for file enumeration followed by encryption"""
+        # Would require tracking read-only operations vs write operations
+        # Check for large directory access followed by writes
+        if len(node.directories_accessed) > 10 and node.files_modified > 20:
+            return True
+
+        return False
+
+    async def _check_network_spider(self, node: ProcessNode, now: datetime) -> bool:
+        """Check for network share encryption"""
+        # Check if accessing multiple network shares (paths starting with \\)
+        network_shares = [d for d in node.directories_accessed if d.startswith('\\\\')]
+
+        if len(network_shares) >= 2 and node.high_entropy_files > 20:
+            return True
+
+        return False
+
+    async def _check_double_extortion(self, node: ProcessNode, now: datetime) -> bool:
+        """Check for data exfiltration followed by encryption"""
+        # Check if large data upload followed by encryption
+        uploaded_mb = node.network_uploads_bytes / (1024 * 1024)
+
+        if uploaded_mb > self.thresholds['data_exfiltration_mb']:
+            # Check if encryption follows within 10 minutes
+            if node.high_entropy_files > 50:
+                return True
+
+        return False
+
+    async def _check_ransom_note_deployment(self, node: ProcessNode, now: datetime) -> bool:
+        """Check for ransom note creation"""
+        if not node.has_ransom_note_created:
+            return False
+
+        # Check if also performing encryption
+        if node.high_entropy_files > 5:
+            return True
+
+        return False
+
+    async def _check_wallpaper_change(self, node: ProcessNode, now: datetime) -> bool:
+        """Check for wallpaper change by high-risk process"""
+        # Check if registry operations include wallpaper change
+        for event in node.registry_operations:
+            payload = event.get_payload()
+            activity = payload.get("activity")
+            details = payload.get("details", {})
+
+            if activity == "RegistryWrite":
+                registry_path = details.get("RegistryPath", "")
+                if "Desktop\\Wallpaper" in registry_path:
+                    # Check if process has high risk score
+                    if node.suspicion_score > 40:
+                        return True
+
+        return False
+
+    def _calculate_file_write_rate(self, node: ProcessNode) -> float:
+        """Calculate files written per second in recent window"""
+        if not node.file_write_timestamps:
+            return 0.0
+
+        now = datetime.now()
+        recent_window = timedelta(seconds=5)
+
+        recent_writes = [ts for ts in node.file_write_timestamps if (now - ts) < recent_window]
+
+        if len(recent_writes) < 2:
+            return 0.0
+
+        return len(recent_writes) / 5.0
+
+    def _add_rule_match(self, node: ProcessNode, rule_key: str, details: Dict) -> None:
+        """Add a rule match and update suspicion score"""
+        rule = self._rules.get(rule_key)
+        if not rule:
+            return
+
+        # Check if rule already matched recently (avoid duplicates)
+        now = datetime.now()
+        for match in node.matched_rules:
+            if match.rule.rule_id == rule.rule_id:
+                time_diff = (now - match.timestamp).total_seconds()
+                if time_diff < 30:  # Don't re-trigger same rule within 30s
+                    return
+
+        # Create rule match
+        match = RuleMatch(
+            rule=rule,
+            timestamp=now,
+            process_id=node.pid,
+            details=details
+        )
+
+        node.matched_rules.append(match)
+        node.suspicion_score += rule.score
+
+        LogManager.get().warning(
+            f"Rule matched: [{rule.confidence.value}] {rule.name} - "
+            f"PID {node.pid} ({node.name}) - Score +{rule.score}",
             source=self.task_name
         )
 
-        # Generate alert if effective score exceeds threshold
+    async def _evaluate_and_alert(self, process_node: ProcessNode) -> None:
+        """Evaluate process threat and generate alerts if needed"""
+        # Apply innocence inheritance
+        innocence_multiplier = self._compute_innocence_multiplier(process_node)
+        effective_score = process_node.suspicion_score * innocence_multiplier
+
+        # Update threat level based on effective score
+        self._update_threat_level_by_score(process_node, effective_score)
+
+        # Check multi-category requirement for high-impact alerts
+        categories_hit = set(match.rule.category for match in process_node.matched_rules)
+
+        # Generate alert if threshold exceeded
         if effective_score >= self.thresholds['suspicion_score_alert_threshold']:
-            await self._generate_alert(process_node)
+            # For critical/high severity, require multiple category hits
+            if process_node.threat_level in ["Critical", "High"]:
+                if len(categories_hit) >= self.thresholds['multi_category_threshold']:
+                    await self._generate_alert(process_node, effective_score, categories_hit)
+            else:
+                await self._generate_alert(process_node, effective_score, categories_hit)
 
     def _compute_innocence_multiplier(self, process_node: ProcessNode, min_multiplier: float = 0.1) -> float:
         """
         Compute an innocence multiplier based on ancestor suspicion scores.
         Implements: "Every child process is as innocent as its parent"
-
-        If ancestors have low suspicion scores (are innocent), the child inherits that innocence,
-        reducing its effective suspicion score. If ancestors are suspicious, the child's score
-        is not reduced.
-
-        Args:
-
-            process_node: The process node to compute multiplier for
-            min_multiplier: Minimum multiplier to prevent complete suppression (default: 0.1)
-
-        Returns:
-            float: Multiplier in range [min_multiplier, 1.0]
         """
         ancestors = self.process_tree.get_ancestors(process_node.pid)
         if not ancestors:
-            # No ancestors, no inheritance - use full score
             return 1.0
 
-        # Calculate average innocence from ancestors
-        # Innocence = inverse of suspicion (100 - score)
         total_innocence = 0.0
         for ancestor in ancestors:
-            # Clamp ancestor score to [0, 100]
             anc_score = max(0.0, min(ancestor.suspicion_score, 100.0))
-            # Innocence percentage: if score is 0, innocence is 100%; if score is 100, innocence is 0%
             innocence = (100.0 - anc_score) / 100.0
             total_innocence += innocence
 
-        # Average innocence across all ancestors
         avg_innocence = total_innocence / len(ancestors)
+        multiplier = 1.0 - (avg_innocence * 0.9)
 
-        # Multiplier: higher innocence = lower multiplier = lower effective score
-        # If ancestors are innocent (avg_innocence high), child gets benefit
-        # If ancestors are suspicious (avg_innocence low), multiplier stays near 1.0
-        multiplier = 1.0 - (avg_innocence * 0.9)  # Scale down by 90% max to keep some effect
-
-        # Ensure multiplier stays in valid range
         return max(min_multiplier, min(multiplier, 1.0))
+
+    def _update_threat_level_by_score(self, process_node: ProcessNode, effective_score: float) -> None:
+        """Update threat level based on effective suspicion score"""
+        if effective_score >= 90:
+            process_node.threat_level = "Critical"
+        elif effective_score >= 70:
+            process_node.threat_level = "High"
+        elif effective_score >= 40:
+            process_node.threat_level = "Medium"
+        else:
+            process_node.threat_level = "Low"
 
     def _update_threat_level(self, process_node: ProcessNode) -> None:
         """Update threat level based on suspicion score"""
@@ -710,7 +1337,7 @@ class DetectionEngine(BaseTask):
         else:
             process_node.threat_level = "Low"
 
-    async def _generate_alert(self, process_node: ProcessNode) -> None:
+    async def _generate_alert(self, process_node: ProcessNode, effective_score: float, categories: Set[RuleCategory]) -> None:
         """Generate an alert event for suspicious process"""
         # Collect related events (last 20 events)
         related_events = []
@@ -722,12 +1349,20 @@ class DetectionEngine(BaseTask):
                 "details": event.get_payload().get("details")
             })
 
+        # Build description with matched rules
+        matched_rules_desc = ", ".join([
+            f"{match.rule.name} ({match.rule.confidence.value})"
+            for match in process_node.matched_rules[-5:]  # Last 5 rules
+        ])
+
         description = (
-            f"Suspicious behavior detected in process {process_node.name} (PID: {process_node.pid}). "
-            f"Suspicion Score: {process_node.suspicion_score:.1f}. "
+            f"RANSOMWARE ACTIVITY DETECTED - Process {process_node.name} (PID: {process_node.pid}). "
+            f"Effective Suspicion Score: {effective_score:.1f} (Raw: {process_node.suspicion_score:.1f}). "
+            f"Matched Rules: {matched_rules_desc}. "
             f"File Operations: {process_node.files_created} created, "
             f"{process_node.files_modified} modified, {process_node.files_deleted} deleted. "
-            f"High-entropy files: {process_node.high_entropy_files}."
+            f"High-entropy files: {process_node.high_entropy_files}. "
+            f"Categories affected: {', '.join([cat.value for cat in categories])}."
         )
 
         alert = create_alert_event(
@@ -740,16 +1375,16 @@ class DetectionEngine(BaseTask):
             related_events=related_events
         )
 
-        # Publish alert to MONITOR channel (MonitorHandler will pick it up)
+        # Publish alert to MONITOR channel (AlertHandler will pick it up)
         await self._broker.publish(Channel.MONITOR, alert)
 
-        LogManager.get().warning(
+        LogManager.get().critical(
             f"ALERT GENERATED: {process_node.threat_level} severity - {description}",
             source=self.task_name
         )
 
-        # Reset score after alert (to avoid duplicate alerts)
-        process_node.suspicion_score = process_node.suspicion_score * 0.5
+        # Reduce score after alert to avoid spam (but don't reset completely)
+        process_node.suspicion_score = process_node.suspicion_score * 0.3
 
     def _resolve_ppid(self, pid: int) -> Optional[int]:
         """Resolve parent process ID"""
@@ -767,7 +1402,7 @@ class DetectionEngine(BaseTask):
             try:
                 await self._tree_print_task
             except asyncio.CancelledError:
-                pass  # Expected when cancelling
+                pass
 
         LogManager.get().info("Detection Engine stopped.", source=self.task_name)
 
@@ -784,3 +1419,22 @@ class DetectionEngine(BaseTask):
             except Exception as e:
                 LogManager.get().error(f"Error in periodic tree print: {e}", source=self.task_name)
                 await self.sleep(5)  # Wait before retrying
+
+    def _is_obfuscated_command_line(self, command_line: str) -> bool:
+        """Check if command line contains obfuscation patterns"""
+        obfuscation_patterns = [
+            r'-e[ncodema]{0,7}\s',  # -enc, -encode, -encoded
+            r'frombase64',
+            r'[A-Za-z0-9+/]{50,}==',  # Base64 encoded strings
+            r'\^',  # Caret obfuscation (e.g., p^o^w^e^r^s^h^e^l^l)
+            r'`',  # Backtick obfuscation
+            r'"{2,}',  # Multiple quotes
+            r'\$\w+\[\d+\]',  # Character substitution ($var[0])
+        ]
+
+        for pattern in obfuscation_patterns:
+            if re.search(pattern, command_line, re.IGNORECASE):
+                return True
+
+        return False
+

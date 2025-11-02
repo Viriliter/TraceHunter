@@ -16,6 +16,7 @@ from backend.utils.utility import ENSURE_ADMIN_PRIVILEGES, resolve_process_name,
     create_provider, get_file_size
 from backend.core.task_manager import TaskManager
 from backend.monitors.base_monitor import BaseMonitor
+from backend.core.base_task import handle_errors
 
 
 class FilesystemMonitor(BaseMonitor):
@@ -29,9 +30,6 @@ class FilesystemMonitor(BaseMonitor):
     def __init__(self, broker: MessageBroker):
         super().__init__(broker)
         self.__etw_job: Optional[pywintrace.ETW] = None
-        self.__error_count = 0
-        self.__max_errors = 100  # Stop task if we get too many errors
-        self.__stopped = False  # Track if we already stopped the task
 
     @staticmethod
     def calculate_entropy(block):
@@ -62,56 +60,34 @@ class FilesystemMonitor(BaseMonitor):
         finally:
             return -1
 
+    @handle_errors(max_errors=100, log_interval=50, log_first_n=10)
     def resolve_etw_event(self, event: Tuple[int, Any]) -> Optional[dict]:
-        try:
-            event_id, event_data = event  # Unpack the tuple
-            header = event_data.get("EventHeader", {})
-            descriptor = header.get("EventDescriptor", {})
-            task_name = event_data.get("Task Name", "Unknown")
-            file_name = event_data.get("FileName", "Unknown")
-            pid = header.get("ProcessId", "Unknown")
-            tid = header.get("ThreadId", "Unknown")  # FIXME thread id not used
-            proc_name = resolve_process_name(pid)
-            proc_path = resolve_process_path(pid)
+        event_id, event_data = event  # Unpack the tuple
+        header = event_data.get("EventHeader", {})
+        descriptor = header.get("EventDescriptor", {})
+        task_name = event_data.get("Task Name", "Unknown")
+        file_name = event_data.get("FileName", "Unknown")
+        pid = header.get("ProcessId", "Unknown")
+        tid = header.get("ThreadId", "Unknown")  # FIXME thread id not used
+        proc_name = resolve_process_name(pid)
+        proc_path = resolve_process_path(pid)
 
-            # Normalize file path
-            file_name = nt_to_dos_path(file_name)
-            normal_path = os.path.normpath(file_name)
-            abs_path: str = os.path.abspath(normal_path)
+        # Normalize file path
+        file_name = nt_to_dos_path(file_name)
+        normal_path = os.path.normpath(file_name)
+        abs_path: str = os.path.abspath(normal_path)
 
-            return {
-                "event_id": event_id,
-                "header": header,
-                "descriptor": descriptor,
-                "task_name": task_name,
-                "file_path": abs_path,
-                "pid": pid,
-                "tid": tid,
-                "process_name": proc_name,
-                "process_path": proc_path
-            }
-        except Exception as err:
-            print("err:", err)
-            self.__error_count += 1
-
-            # Log error only occasionally to avoid spam
-            if self.__error_count <= 10 or self.__error_count % 50 == 0:
-                LogManager.get().error(
-                    f"Failed to resolve ETW event (error #{self.__error_count}): {type(err).__name__}: {str(err)}",
-                    source=self.task_name
-                )
-
-            # Stop task if too many errors (only once)
-            if self.__error_count >= self.__max_errors and not self.__stopped:
-                self.__stopped = True
-                LogManager.get().error(
-                    f"Too many errors ({self.__error_count}). Stopping {self.task_name} task.",
-                    source=self.task_name
-                )
-                # Stop the task gracefully
-                self.stop()
-
-            return None
+        return {
+            "event_id": event_id,
+            "header": header,
+            "descriptor": descriptor,
+            "task_name": task_name,
+            "file_path": abs_path,
+            "pid": pid,
+            "tid": tid,
+            "process_name": proc_name,
+            "process_path": proc_path
+        }
 
     def _callback(self, event: Tuple[int, Any]) -> None:
         resolved_event = self.resolve_etw_event(event)
@@ -188,7 +164,7 @@ class FilesystemMonitor(BaseMonitor):
 
         providers: List[pywintrace.ProviderInfo]  = []
         try:
-            providers.append(create_provider("Microsoft-Windows-Kernel-File"))
+            providers.append(create_provider("Microsoft-Windows-Kernel-File", any_keywords=0x10, level=5))
         except Exception as e:
             LogManager.get().error("Failed to start: Filesystem monitor could not resolve provider.", source=self.task_name)
             LogManager.get().trace(f"{self.task_name} error: {e}", source=self.task_name)
