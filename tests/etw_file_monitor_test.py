@@ -166,6 +166,7 @@ def callback(event):
         print(f"[DELETE] {abs_path} by {proc_name} (PID {pid}, TID {tid})")
     elif descriptor.get("Id") == 12 or task_name.upper() == "NAMEMODIFY":
         print(f"[MODIFY] {abs_path} by {proc_name} (PID {pid}, TID {tid})")
+        print("\n\nModify event", event, "\n\n")
         entropy = calculate_entropy(abs_path)
         if entropy > 7.5:
             print("High-entropy file likely encrypted")

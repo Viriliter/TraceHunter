@@ -25,7 +25,6 @@ class FilesystemMonitor(BaseMonitor):
         FILE_CREATION = "FileCreation"
         FILE_DELETION = "FileDeletion"
         FILE_MODIFICATION = "FileModification"
-        HIGH_ENTROPY_FILE = "HighEntropyFile"
 
     def __init__(self, broker: MessageBroker):
         super().__init__(broker)
@@ -149,8 +148,11 @@ class FilesystemMonitor(BaseMonitor):
                 LogManager.get().trace(f"File created - {resolved_event.get("file_path")} by {resolved_event.get('process_name')} (PID: {resolved_event.get('pid')})", source=self.task_name)
             elif resolved_event.get("descriptor").get("Id") == 11 or resolved_event.get("task_name").upper() == "NAMEDELETE":
                 activity_name = self.ActivityTypes.FILE_DELETION
-            else:
+            elif resolved_event.get("descriptor").get("Id") == 12 or resolved_event.get("task_name").upper() == "NAMEMODIFY":
                 activity_name = self.ActivityTypes.FILE_MODIFICATION
+            else:
+                # Unknown event, skip
+                return
 
             monitor_event = create_monitor_event(
                 provider="FilesystemMonitor",

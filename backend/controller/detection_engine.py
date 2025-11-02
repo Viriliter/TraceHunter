@@ -9,6 +9,7 @@ from typing import Dict, List, Optional, Set, Deque
 from dataclasses import dataclass, field
 import psutil
 
+from backend import FilesystemMonitor, RegistryMonitor, ProcessMonitor
 from backend.core.base_task import BaseTask
 from backend.core.channel import Channel
 from backend.core.event import Event, EventType, create_alert_event
@@ -515,11 +516,11 @@ class DetectionEngine(BaseTask):
             # Route event to appropriate handler
             provider = event.get_provider()
 
-            if provider == "FilesystemMonitor":
+            if provider == FilesystemMonitor.task_name:
                 await self._handle_filesystem_event(process_node, activity, details, event)
-            elif provider == "RegistryMonitor":
+            elif provider == RegistryMonitor.task_name:
                 await self._handle_registry_event(process_node, activity, details, event)
-            elif provider == "ProcessMonitor":
+            elif provider == ProcessMonitor.task_name:
                 await self._handle_process_event(process_node, activity, details, event)
 
             # Analyze process behavior
@@ -532,11 +533,11 @@ class DetectionEngine(BaseTask):
         """Handle filesystem monitoring events"""
         process_node.file_operations.append(event)
 
-        if activity == "FileCreation":
+        if activity == FilesystemMonitor.ActivityTypes.FILE_CREATION:
             process_node.files_created += 1
-        elif activity == "FileDeletion":
+        elif activity == FilesystemMonitor.ActivityTypes.FILE_DELETION:
             process_node.files_deleted += 1
-        elif activity == "FileModification":
+        elif activity == FilesystemMonitor.ActivityTypes.FILE_MODIFICATION:
             process_node.files_modified += 1
 
         # Check for high entropy files
