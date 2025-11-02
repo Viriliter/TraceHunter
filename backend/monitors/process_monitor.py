@@ -1,0 +1,540 @@
+import asyncio
+import os
+from typing import Optional, Tuple, Any, List
+
+import pywintrace
+
+from backend import MessageBroker
+from backend.core.channel import Channel
+from backend.core.configuration_manager import ConfigurationManager
+from backend.core.event import create_monitor_event
+from backend.core.task_manager import TaskManager
+from backend.utils.logging import LogManager
+from backend.utils.utility import ENSURE_ADMIN_PRIVILEGES, create_provider
+from backend.monitors.base_monitor import BaseMonitor
+from backend.core.base_task import handle_errors
+
+
+class ProcessMonitor(BaseMonitor):
+    task_name = "ProcessMonitor"
+
+    class ActivityTypes:
+        PROCESS_CREATION = "ProcessCreation"
+        PROCESS_TERMINATION = "ProcessTermination"
+        MODULE_LOAD = "ModuleLoad"
+        REMOTE_THREAD_CREATION = "RemoteThreadCreation"
+
+    def __init__(self, broker: MessageBroker):
+        super().__init__(broker)
+        self.__etw_job: Optional[pywintrace.ETW] = None
+
+        # Track loaded modules per process to avoid spam (cache recent loads)
+        self.__recent_module_loads = {}  # {pid: set(module_paths)}
+        self.__module_cache_max_size = 1000  # Max modules to track per process
+
+    @handle_errors(max_errors=100, log_interval=50, log_first_n=10)
+    def resolve_process_creation_event(self, event: Tuple[int, Any]) -> Optional[dict]:
+        """Resolve Sysmon process creation event data (Event ID 1: ProcessCreate)"""
+        event_id, event_data = event
+        header = event_data.get("EventHeader", {})
+        descriptor = header.get("EventDescriptor", {})
+
+        # Convert ProcessId and ParentProcessId to integers safely
+        try:
+            process_id = int(event_data.get("ProcessId", ""))
+        except (ValueError, TypeError):
+            LogManager.get().trace(f"Invalid ProcessId format", source=self.task_name)
+            return None
+
+        try:
+            parent_process_id = int(event_data.get("ParentProcessId", ""))
+        except (ValueError, TypeError):
+            LogManager.get().trace(f"Invalid ParentProcessId format", source=self.task_name)
+            return None
+
+        if process_id == -1 or parent_process_id == -1:
+            return None
+
+        # Sysmon provides Image (process path) directly in DOS format
+        proc_path = event_data.get("Image", "Unknown")
+        proc_name = proc_path.split("\\")[-1] if "\\" in proc_path else proc_path
+
+        # Extract Sysmon-specific fields for process creation
+        command_line = event_data.get("CommandLine", "")
+        parent_proc_path = event_data.get("ParentImage", "")
+        parent_command_line = event_data.get("ParentCommandLine", "")
+        user = event_data.get("User", "")
+        integrity_level = event_data.get("IntegrityLevel", "")
+        hashes = event_data.get("Hashes", "")
+        current_directory = event_data.get("CurrentDirectory", "")
+
+        # Extract parent process name directly from ParentImage
+        parent_proc_name = parent_proc_path.split("\\")[-1] if "\\" in parent_proc_path else parent_proc_path
+
+        return {
+            "event_id": event_id,
+            "descriptor": descriptor,
+            "etw_task_name": self.ActivityTypes.PROCESS_CREATION,
+            "process_id": process_id,
+            "parent_process_id": parent_process_id,
+            "process_name": proc_name,
+            "process_path": proc_path,
+            "command_line": command_line,
+            "parent_process_name": parent_proc_name,
+            "parent_path": parent_proc_path,
+            "parent_command_line": parent_command_line,
+            "user": user,
+            "integrity_level": integrity_level,
+            "hashes": hashes,
+            "current_directory": current_directory
+        }
+
+    @handle_errors(max_errors=100, log_interval=50, log_first_n=10)
+    def resolve_process_termination_event(self, event: Tuple[int, Any]) -> Optional[dict]:
+        """Resolve Sysmon process termination event data (Event ID 5: ProcessTerminate)"""
+        event_id, event_data = event
+        header = event_data.get("EventHeader", {})
+        descriptor = header.get("EventDescriptor", {})
+
+        # Convert ProcessId to integer safely
+        try:
+            process_id = int(event_data.get("ProcessId", ""))
+        except (ValueError, TypeError):
+            LogManager.get().trace(f"Invalid ProcessId format", source=self.task_name)
+            return None
+
+        if process_id == -1:
+            return None
+
+        # Sysmon provides Image (process path) directly in DOS format
+        proc_path = event_data.get("Image", "Unknown")
+        proc_name = proc_path.split("\\")[-1] if "\\" in proc_path else proc_path
+
+        # Process termination event only has these fields
+        user = event_data.get("User", "")
+        utc_time = event_data.get("UtcTime", "")
+
+        return {
+            "event_id": event_id,
+            "descriptor": descriptor,
+            "etw_task_name": self.ActivityTypes.PROCESS_TERMINATION,
+            "process_id": process_id,
+            "process_name": proc_name,
+            "process_path": proc_path,
+            "user": user,
+            "utc_time": utc_time
+        }
+
+    @handle_errors(max_errors=100, log_interval=50, log_first_n=10)
+    def resolve_image_load_event(self, event: Tuple[int, Any]) -> Optional[dict]:
+        """Resolve Sysmon image load event data (Event ID 7: ImageLoad)"""
+        event_id, event_data = event
+        header = event_data.get("EventHeader", {})
+        descriptor = header.get("EventDescriptor", {})
+
+        # Process ID from Sysmon event
+        process_id = -1
+        try:
+            process_id = int(event_data.get("ProcessId", ""))
+        except (ValueError, TypeError):
+            LogManager.get().trace(f"Invalid ProcessId format in image load", source=self.task_name)
+
+        if process_id == -1:
+            return None
+
+        # Sysmon Event ID 7 fields
+        proc_path = event_data.get("Image", "")  # Process executable path
+        module_path = event_data.get("ImageLoaded", "Unknown")  # Loaded DLL/module path
+
+        # Extract module name from ImageLoaded path
+        module_name = module_path.split("\\")[-1] if isinstance(module_path, str) and "\\" in module_path else module_path
+
+        # Extract process name from Image path (no need for psutil)
+        proc_name = "Unknown"
+        if proc_path and proc_path != "Unknown":
+            proc_name = proc_path.split("\\")[-1] if "\\" in proc_path else proc_path
+
+        # Metadata from Sysmon
+        file_version = event_data.get("FileVersion")
+        product = event_data.get("Product")
+        company = event_data.get("Company")
+        original_file_name = event_data.get("OriginalFileName")
+        description = event_data.get("Description")
+        hashes = event_data.get("Hashes")
+
+        # Signature info - Sysmon returns 'Signed' as 'true'/'false' string
+        signed_raw = event_data.get("Signed", None)
+        is_signed = False
+        if signed_raw is not None:
+            try:
+                is_signed = str(signed_raw).strip().lower() in ("1", "true", "yes")
+            except Exception:
+                is_signed = False
+
+        signature = event_data.get("Signature", "-")
+        signature_status = event_data.get("SignatureStatus", "Unknown")
+
+
+        return {
+            "event_id": event_id,
+            "descriptor": descriptor,
+            "etw_task_name": self.ActivityTypes.MODULE_LOAD,
+            "process_id": process_id,
+            "process_name": proc_name,
+            "process_path": proc_path,
+            "module_name": module_name,
+            "module_path": module_path,
+            "file_version": file_version,
+            "product": product,
+            "company": company,
+            "original_file_name": original_file_name,
+            "description": description,
+            "hashes": hashes,
+            "is_signed": is_signed,
+            "signature": signature,
+            "signature_status": signature_status
+        }
+
+    @handle_errors(max_errors=100, log_interval=50, log_first_n=10)
+    def resolve_remote_thread_event(self, event: Tuple[int, Any]) -> Optional[dict]:
+        """Resolve Sysmon remote thread creation event data (Event ID 8: CreateRemoteThread)"""
+        event_id, event_data = event
+        header = event_data.get("EventHeader", {})
+        descriptor = header.get("EventDescriptor", {})
+
+        # Source Process ID (the process creating the thread)
+        source_process_id = -1
+        try:
+            source_process_id = int(event_data.get("SourceProcessId", ""))
+        except (ValueError, TypeError):
+            LogManager.get().trace(f"Invalid SourceProcessId format in remote thread: {source_process_id}", source=self.task_name)
+
+        # Target Process ID (the process where the thread is created)
+        target_process_id = -1
+        try:
+            target_process_id = int(event_data.get("TargetProcessId", ""))
+        except (ValueError, TypeError):
+            LogManager.get().trace(f"Invalid TargetProcessId format in remote thread: {target_process_id}", source=self.task_name)
+
+        if source_process_id == -1 or target_process_id == -1:
+            return None
+
+        # Extract paths and names
+        source_image = event_data.get("SourceImage", "Unknown")
+        target_image = event_data.get("TargetImage", "Unknown")
+
+        source_proc_name = source_image.split("\\")[-1] if source_image and "\\" in source_image else source_image
+        target_proc_name = target_image.split("\\")[-1] if target_image and "\\" in target_image else target_image
+
+        # Other fields
+        new_thread_id = event_data.get("NewThreadId", "")
+        start_address = event_data.get("StartAddress", "")
+        start_module = event_data.get("StartModule", "")
+        start_function = event_data.get("StartFunction", "")
+
+        return {
+            "event_id": event_id,
+            "descriptor": descriptor,
+            "etw_task_name": self.ActivityTypes.REMOTE_THREAD_CREATION,
+            "source_process_id": source_process_id,
+            "source_process_name": source_proc_name,
+            "source_image": source_image,
+            "target_process_id": target_process_id,
+            "target_process_name": target_proc_name,
+            "target_image": target_image,
+            "new_thread_id": new_thread_id,
+            "start_address": start_address,
+            "start_module": start_module,
+            "start_function": start_function
+        }
+
+    def _callback(self, event: Tuple[int, Any]) -> None:
+        """Callback for ETW process events"""
+        event_id, event_data = event
+        header = event_data.get("EventHeader", {})
+        descriptor = header.get("EventDescriptor", {})
+        desc_id = descriptor.get("Id", 0)
+
+        # Dispatch based on descriptor ID
+        if desc_id in [1, 5]:
+            # Handle Process Creation/Termination (ID 1, 5)
+            self._handle_process_event(event)
+        elif desc_id == 7:
+            # Handle Image Load Event (ID 7)
+            self._handle_image_load_event(event)
+        elif desc_id == 8:
+            # Handle Remote Thread Creation (ID 8)
+            self._handle_remote_thread_event(event)
+        else:
+            # Unknown event type, skip silently
+            return None
+
+    def _handle_process_event(self, event: Tuple[int, Any]) -> None:
+        """Handle process creation/termination events"""
+        event_id, event_data = event
+        header = event_data.get("EventHeader", {})
+        descriptor = header.get("EventDescriptor", {})
+        desc_id = descriptor.get("Id", 0)
+
+        # Route to appropriate resolver based on event ID
+        if desc_id == 1:
+            # Process Creation
+            resolved_event = self.resolve_process_creation_event(event)
+        elif desc_id == 5:
+            # Process Termination
+            resolved_event = self.resolve_process_termination_event(event)
+        else:
+            return
+
+        if resolved_event is None:
+            return
+
+        # Skip if process name could not be resolved
+        if resolved_event.get('process_name') is None or resolved_event.get('process_name') == "Unknown":
+            LogManager.get().trace(
+                f"Process name could not be resolved for PID {resolved_event.get('process_id')}. Skipping event.",
+                source=self.task_name
+            )
+            return
+
+        # Skip if process in whitelist
+        if resolved_event.get("process_name") in ConfigurationManager.get().WHITE_LIST_PROCESSES:
+            return
+
+        # Get activity type from resolved event
+        activity_name = resolved_event.get("etw_task_name")
+
+        # Log the event
+        if activity_name == self.ActivityTypes.PROCESS_CREATION:
+            LogManager.get().debug(
+                f"Process created - {resolved_event.get('process_name')} "
+                f"(PID: {resolved_event.get('process_id')}, "
+                f"PPID: {resolved_event.get('parent_process_id')})",
+                source=self.task_name
+            )
+        elif activity_name == self.ActivityTypes.PROCESS_TERMINATION:
+            LogManager.get().debug(
+                f"Process terminated - {resolved_event.get('process_name')} "
+                f"(PID: {resolved_event.get('process_id')})",
+                source=self.task_name
+            )
+
+        # Create and publish monitor event
+        details = {
+            "command_line": resolved_event.get("command_line"),
+            "user": resolved_event.get("user"),
+        }
+
+        # Add creation-specific fields if available
+        if activity_name == self.ActivityTypes.PROCESS_CREATION:
+            details.update({
+                "parent_process_id": resolved_event.get("parent_process_id"),
+                "parent_process_name": resolved_event.get("parent_process_name"),
+                "parent_path": resolved_event.get("parent_path"),
+                "parent_command_line": resolved_event.get("parent_command_line"),
+                "integrity_level": resolved_event.get("integrity_level"),
+                "hashes": resolved_event.get("hashes"),
+                "current_directory": resolved_event.get("current_directory"),
+            })
+        elif activity_name == self.ActivityTypes.PROCESS_TERMINATION:
+            details.update({
+                "utc_time": resolved_event.get("utc_time"),
+            })
+
+        monitor_event = create_monitor_event(
+            provider="ProcessMonitor",
+            process_id=resolved_event.get("process_id"),
+            process_name=resolved_event.get("process_name"),
+            activity=activity_name,
+            details=details,
+            process_path=resolved_event.get("process_path"),
+            subject_domain_name=os.environ.get('COMPUTERNAME', 'UNKNOWN')
+        )
+
+        # Use sync publish for callback context
+        self._broker.publish_sync(Channel.MONITOR, monitor_event)
+
+        # Increment event counter for status reporting
+        self.increment_event_counter()
+
+    def _handle_image_load_event(self, event: Tuple[int, Any]) -> None:
+        """Handle image (DLL/EXE) load events"""
+        resolved_event = self.resolve_image_load_event(event)
+        if resolved_event is None:
+            return None
+
+        process_id = resolved_event.get("process_id")
+        process_name = resolved_event.get("process_name")
+        module_name = resolved_event.get("module_name", "").lower()
+        module_path = resolved_event.get("module_path", "").lower()
+
+        # Skip if process in whitelist
+        if process_name in ConfigurationManager.get().WHITE_LIST_PROCESSES:
+            return None
+
+        # Skip if process name is unknown
+        if process_name is None or process_name == "Unknown":
+            return None
+
+        # Check if this module was already tracked for this process (avoid spam)
+        if process_id not in self.__recent_module_loads:
+            self.__recent_module_loads[process_id] = set()
+
+        # If we've seen this module for this process recently, skip
+        if module_path in self.__recent_module_loads[process_id]:
+            return None
+
+        # Add to cache (with size limit)
+        if len(self.__recent_module_loads[process_id]) < self.__module_cache_max_size:
+            self.__recent_module_loads[process_id].add(module_path)
+
+        # Windows native cryptographic libraries (legitimate, used for tracking only)
+        # These are standard Windows crypto APIs, not third-party libraries
+        windows_crypto_libraries = [
+            'bcrypt.dll',      # Windows CNG (Cryptography Next Generation)
+            'advapi32.dll',    # Advanced Windows API (includes CryptoAPI)
+            'crypt32.dll',     # Windows Crypto API
+            'cryptbase.dll',   # Crypto base support
+            'cryptsp.dll',     # Crypto service provider
+            'ncrypt.dll',      # Windows CNG key storage
+            'ncryptprov.dll'   # CNG provider
+        ]
+
+        is_windows_crypto_lib = module_name in windows_crypto_libraries
+
+        # Mark crypto library usage for DetectionEngine correlation
+        # DetectionEngine will perform intelligent analysis of crypto library usage patterns
+        details = {
+            "module_name": module_name,
+            "module_path": resolved_event.get("module_path"),
+            "is_signed": resolved_event.get("is_signed"),
+            "signature_status": resolved_event.get("signature_status"),
+            "is_crypto_library": is_windows_crypto_lib,  # Windows native crypto
+        }
+
+        # Log Windows crypto library loads for tracking
+        if is_windows_crypto_lib:
+            LogManager.get().debug(
+                f"Windows crypto library loaded - {module_name} by {process_name} (PID: {process_id})",
+                source=self.task_name
+            )
+
+        # Create and publish monitor event for all interesting module loads
+        # DetectionEngine will intelligently determine if it's suspicious
+        monitor_event = create_monitor_event(
+            provider="ProcessMonitor",
+            process_id=process_id,
+            process_name=process_name,
+            activity=self.ActivityTypes.MODULE_LOAD,
+            details=details,
+            process_path=resolved_event.get("process_path"),
+            subject_domain_name=os.environ.get('COMPUTERNAME', 'UNKNOWN')
+        )
+
+        self._broker.publish_sync(Channel.MONITOR, monitor_event)
+
+        # Increment event counter for status reporting
+        self.increment_event_counter()
+
+    def _handle_remote_thread_event(self, event: Tuple[int, Any]) -> None:
+        """Handle remote thread creation events (Process Injection detection)"""
+        resolved_event = self.resolve_remote_thread_event(event)
+        if resolved_event is None:
+            return
+
+        source_process_id = resolved_event.get("source_process_id")
+        source_process_name = resolved_event.get("source_process_name")
+        target_process_id = resolved_event.get("target_process_id")
+        target_process_name = resolved_event.get("target_process_name")
+
+        # Skip if source process in whitelist
+        if source_process_name in ConfigurationManager.get().WHITE_LIST_PROCESSES:
+            return
+
+        # Skip if source or target process name is unknown
+        if source_process_name == "Unknown" or target_process_name == "Unknown":
+            return
+
+        # Log suspicious remote thread creation
+        LogManager.get().warning(
+            f"Remote thread created - Source: {source_process_name} (PID: {source_process_id}) -> "
+            f"Target: {target_process_name} (PID: {target_process_id})",
+            source=self.task_name
+        )
+
+        # Create and publish monitor event
+        # Use source process as the primary actor for the event
+        monitor_event = create_monitor_event(
+            provider="ProcessMonitor",
+            process_id=source_process_id,
+            process_name=source_process_name,
+            activity=self.ActivityTypes.REMOTE_THREAD_CREATION,
+            details={
+                "target_process_id": target_process_id,
+                "target_process_name": target_process_name,
+                "target_image": resolved_event.get("target_image"),
+                "new_thread_id": resolved_event.get("new_thread_id"),
+                "start_address": resolved_event.get("start_address"),
+                "start_module": resolved_event.get("start_module"),
+                "start_function": resolved_event.get("start_function")
+            },
+            process_path=resolved_event.get("source_image"),
+            subject_domain_name=os.environ.get('COMPUTERNAME', 'UNKNOWN')
+        )
+
+        self._broker.publish_sync(Channel.MONITOR, monitor_event)
+
+        # Increment event counter for status reporting
+        self.increment_event_counter()
+
+    async def pre_run(self) -> int:
+        """Pre-run check for ProcessMonitor"""
+        try:
+            ENSURE_ADMIN_PRIVILEGES()
+            return 0
+        except Exception as e:
+            LogManager.get().error(
+                f"Failed to start: Process monitor requires administrative privileges. {e}",
+                source=self.task_name
+            )
+            return 1
+
+    async def _run_impl(self) -> None:
+        LogManager.get().info("Started", source=self.task_name)
+
+        # Set event loop for sync publish operations
+        self._broker.set_event_loop(asyncio.get_event_loop())
+
+        providers: List[pywintrace.ProviderInfo] = []
+        try:
+            # Use Sysmon provider instead of Kernel providers
+            # This captures:
+            # - Event ID 1: Process Create
+            # - Event ID 5: Process Terminate
+            # - Event ID 7: Image Load
+            providers.append(create_provider("Microsoft-Windows-Sysmon/Operational"))
+        except Exception as e:
+            LogManager.get().error(
+                "Failed to start: Process monitor could not resolve Sysmon provider. Make sure Sysmon is installed.",
+                source=self.task_name
+            )
+            LogManager.get().trace(f"{self.task_name} error: {e}", source=self.task_name)
+            TaskManager.get().cancel(self.task_name)
+            return None
+
+        # Start ETW monitoring job
+        self.__etw_job = pywintrace.ETW(providers=providers, event_callback=self._callback)
+        self.__etw_job.start()
+
+        # Wait until task is stopped externally
+        await self.wait()
+
+    async def cleanup(self) -> None:
+        if self.__etw_job is not None:
+            try:
+                self.__etw_job.stop()
+            except Exception as e:
+                # Ignore errors during ETW cleanup - session might already be closed
+                pass
+            finally:
+                self.__etw_job = None

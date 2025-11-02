@@ -1,0 +1,164 @@
+import { Component, OnInit, OnDestroy } from '@angular/core';
+import { Subscription } from 'rxjs';
+import { WebsocketService } from '../../services/websocket.service';
+
+@Component({
+  selector: 'app-header',
+  standalone: true,
+  imports: [],
+  templateUrl: './header.component.html',
+  styles: [`
+    .header {
+      background: var(--card-bg);
+      border-bottom: 1px solid var(--border-color);
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+
+    .header-content {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 1rem 2rem;
+      max-width: 100%;
+    }
+
+    .logo-section {
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+    }
+
+    .logo-icon {
+      width: 32px;
+      height: 32px;
+      color: var(--primary-color);
+    }
+
+    .app-title {
+      font-size: 1.5rem;
+      font-weight: 700;
+      margin: 0;
+      background: linear-gradient(135deg, var(--primary-color), #60a5fa);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 1.5rem;
+    }
+
+    .status-indicator {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.5rem 1rem;
+      background: rgba(239, 68, 68, 0.1);
+      border-radius: 9999px;
+      border: 1px solid rgba(239, 68, 68, 0.3);
+
+      &.active {
+        background: rgba(16, 185, 129, 0.1);
+        border-color: rgba(16, 185, 129, 0.3);
+
+        .status-dot {
+          background: var(--success-color);
+          box-shadow: 0 0 8px var(--success-color);
+        }
+
+        .status-text {
+          color: var(--success-color);
+        }
+      }
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--danger-color);
+      box-shadow: 0 0 8px var(--danger-color);
+      animation: pulse 2s infinite;
+    }
+
+    .status-text {
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--danger-color);
+    }
+
+    @keyframes pulse {
+      0%, 100% {
+        opacity: 1;
+      }
+      50% {
+        opacity: 0.5;
+      }
+    }
+
+    .notification-btn {
+      position: relative;
+      background: none;
+      border: none;
+      padding: 0.5rem;
+      border-radius: 8px;
+      transition: background 0.3s ease;
+
+      svg {
+        width: 24px;
+        height: 24px;
+        color: var(--text-secondary);
+      }
+
+      &:hover {
+        background: rgba(255, 255, 255, 0.05);
+      }
+
+      &.has-alerts svg {
+        color: var(--warning-color);
+      }
+    }
+
+    .notification-badge {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      background: var(--danger-color);
+      color: white;
+      font-size: 0.625rem;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 9999px;
+      min-width: 18px;
+      text-align: center;
+    }
+  `]
+})
+export class HeaderComponent implements OnInit, OnDestroy {
+  isSystemActive = true;
+  unreadAlerts = 3;
+  isWebSocketConnected = false;
+  private subscription?: Subscription;
+
+  constructor(private websocketService: WebsocketService) {}
+
+  ngOnInit(): void {
+    // Monitor WebSocket connection status
+    this.subscription = this.websocketService.connectionStatus.subscribe(
+      connected => {
+        this.isWebSocketConnected = connected;
+        this.isSystemActive = connected;
+      }
+    );
+  }
+
+  ngOnDestroy(): void {
+    if (this.subscription) {
+      this.subscription.unsubscribe();
+    }
+  }
+}

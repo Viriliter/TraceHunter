@@ -1,11 +1,13 @@
 from enum import Enum
 
 class LogLevel(Enum):
+    TRACE = 0
     DEBUG = 10
     INFO = 20
     WARNING = 30
     ERROR = 40
     CRITICAL = 50
+    EXCEPTION = 60
 
     def __str__(self) -> str:
         return self.name

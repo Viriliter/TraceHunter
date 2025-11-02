@@ -1,0 +1,275 @@
+import { Component, OnInit, OnDestroy } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+import { HttpClient } from '@angular/common/http';
+import { interval, Subscription } from 'rxjs';
+
+interface ProcessNode {
+  pid: number;
+  ppid: number | null;
+  name: string;
+  path: string | null;
+  creation_time: string;
+  is_active: boolean;
+  children: number[];
+  statistics: {
+    files_created: number;
+    files_deleted: number;
+    files_modified: number;
+    high_entropy_files: number;
+    total_bytes_written: number;
+  };
+  threat_assessment: {
+    suspicion_score: number;
+    threat_level: string;
+    matched_rules: any[];
+  };
+  process_details: {
+    command_line: string | null;
+    is_signed: boolean;
+    integrity_level: string | null;
+    user: string | null;
+  };
+  behavioral_flags: {
+    has_shadow_copy_deletion: boolean;
+    has_ransom_note_created: boolean;
+    has_elevated_privileges: boolean;
+  };
+}
+
+interface ProcessTreeData {
+  metadata: {
+    total_processes: number;
+    orphaned_processes: number;
+    timestamp: string;
+  };
+  statistics: {
+    total_processes: number;
+    root_processes: number;
+    orphaned_processes: number;
+    threat_distribution: {
+      Low: number;
+      Medium: number;
+      High: number;
+      Critical: number;
+    };
+  };
+  processes: { [pid: string]: ProcessNode };
+  orphaned_pids: number[];
+}
+
+interface TreeNode {
+  process: ProcessNode;
+  level: number;
+  isLast: boolean;
+  prefix: string;
+}
+
+@Component({
+  selector: 'app-process-tree',
+  standalone: true,
+  imports: [CommonModule, FormsModule],
+  templateUrl: './process-tree.component.html',
+  styleUrls: ['./process-tree.component.scss']
+})
+export class ProcessTreeComponent implements OnInit, OnDestroy {
+  processTreeData: ProcessTreeData | null = null;
+  flattenedTree: TreeNode[] = [];
+  loading = false;
+  error: string | null = null;
+  autoRefresh = false;
+  private refreshSubscription?: Subscription;
+
+  // Filter options
+  showInactive = true;
+  showSystemHelpers = true;
+  minThreatLevel: string = 'Low';
+  searchQuery = '';
+
+  constructor(private http: HttpClient) {}
+
+  ngOnInit() {
+    this.loadProcessTree();
+  }
+
+  ngOnDestroy() {
+    this.stopAutoRefresh();
+  }
+
+  loadProcessTree() {
+    this.loading = true;
+    this.error = null;
+
+    this.http.get<ProcessTreeData>('/api/process-tree').subscribe({
+      next: (data) => {
+        this.processTreeData = data;
+        this.buildFlattenedTree();
+        this.loading = false;
+      },
+      error: (err) => {
+        this.error = 'Failed to load process tree: ' + err.message;
+        this.loading = false;
+        console.error('Error loading process tree:', err);
+      }
+    });
+  }
+
+  buildFlattenedTree() {
+    if (!this.processTreeData) return;
+
+    this.flattenedTree = [];
+    const processes = this.processTreeData.processes;
+    const visited = new Set<string>();
+
+    // Find root processes
+    const rootPids: string[] = [];
+    for (const [pid, process] of Object.entries(processes)) {
+      if (!process.ppid || !processes[process.ppid.toString()]) {
+        rootPids.push(pid);
+      }
+    }
+
+    // Sort root processes by PID
+    rootPids.sort((a, b) => parseInt(a) - parseInt(b));
+
+    // Build tree recursively
+    for (let i = 0; i < rootPids.length; i++) {
+      const isLast = i === rootPids.length - 1;
+      this.buildTreeRecursive(rootPids[i], 0, isLast, '', visited);
+    }
+  }
+
+  private buildTreeRecursive(
+    pid: string,
+    level: number,
+    isLast: boolean,
+    parentPrefix: string,
+    visited: Set<string>
+  ) {
+    if (visited.has(pid) || !this.processTreeData) return;
+    visited.add(pid);
+
+    const process = this.processTreeData.processes[pid];
+    if (!process) return;
+
+    // Apply filters
+    if (!this.shouldShowProcess(process)) return;
+
+    const prefix = parentPrefix + (isLast ? '└── ' : '├── ');
+    this.flattenedTree.push({
+      process,
+      level,
+      isLast,
+      prefix: parentPrefix
+    });
+
+    // Get and sort children
+    const children = process.children
+      .filter(childPid => this.processTreeData!.processes[childPid.toString()])
+      .sort((a, b) => a - b);
+
+    const childPrefix = parentPrefix + (isLast ? '    ' : '│   ');
+
+    for (let i = 0; i < children.length; i++) {
+      const isLastChild = i === children.length - 1;
+      this.buildTreeRecursive(
+        children[i].toString(),
+        level + 1,
+        isLastChild,
+        childPrefix,
+        visited
+      );
+    }
+  }
+
+  private shouldShowProcess(process: ProcessNode): boolean {
+    // Filter inactive processes
+    if (!this.showInactive && !process.is_active) return false;
+
+    // Filter system helpers
+    if (!this.showSystemHelpers) {
+      const systemHelpers = ['conhost.exe', 'openconsole.exe', 'csrss.exe'];
+      if (systemHelpers.includes(process.name.toLowerCase())) return false;
+    }
+
+    // Filter by threat level
+    const threatLevels = ['Low', 'Medium', 'High', 'Critical'];
+    const minLevel = threatLevels.indexOf(this.minThreatLevel);
+    const processLevel = threatLevels.indexOf(process.threat_assessment.threat_level);
+    if (processLevel < minLevel) return false;
+
+    // Search filter
+    if (this.searchQuery && this.searchQuery.trim().length > 0) {
+      const query = this.searchQuery.toLowerCase();
+      const matches = (
+        process.name.toLowerCase().includes(query) ||
+        process.pid.toString().includes(query) ||
+        (process.path && process.path.toLowerCase().includes(query))
+      );
+      return <boolean>matches;
+    }
+
+    // If no search query or all filters passed, show the process
+    return true;
+  }
+
+  getThreatClass(level: string): string {
+    switch (level.toLowerCase()) {
+      case 'critical': return 'threat-critical';
+      case 'high': return 'threat-high';
+      case 'medium': return 'threat-medium';
+      default: return 'threat-low';
+    }
+  }
+
+  toggleAutoRefresh() {
+    this.autoRefresh = !this.autoRefresh;
+    if (this.autoRefresh) {
+      this.startAutoRefresh();
+    } else {
+      this.stopAutoRefresh();
+    }
+  }
+
+  private startAutoRefresh() {
+    // Refresh every 5 seconds
+    this.refreshSubscription = interval(5000).subscribe(() => {
+      this.loadProcessTree();
+    });
+  }
+
+  private stopAutoRefresh() {
+    if (this.refreshSubscription) {
+      this.refreshSubscription.unsubscribe();
+    }
+  }
+
+  onFilterChange() {
+    this.buildFlattenedTree();
+  }
+
+  exportJson() {
+    if (!this.processTreeData) return;
+
+    const dataStr = JSON.stringify(this.processTreeData, null, 2);
+    const dataBlob = new Blob([dataStr], { type: 'application/json' });
+    const url = URL.createObjectURL(dataBlob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `process-tree-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  formatBytes(bytes: number): string {
+    if (bytes === 0) return '0 B';
+    const k = 1024;
+    const sizes = ['B', 'KB', 'MB', 'GB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i];
+  }
+
+  formatDate(dateStr: string): string {
+    return new Date(dateStr).toLocaleString();
+  }
+}

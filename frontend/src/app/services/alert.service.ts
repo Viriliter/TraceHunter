@@ -1,0 +1,166 @@
+import { Injectable } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { Observable, BehaviorSubject } from 'rxjs';
+import { Alert } from '../models/alert.model';
+import { WebsocketService } from './websocket.service';
+
+@Injectable({
+  providedIn: 'root'
+})
+export class AlertService {
+  private apiUrl = '/api';
+  private alertsSubject = new BehaviorSubject<Alert[]>([]);
+  public alerts$ = this.alertsSubject.asObservable();
+  private alertCounter = 0; // Counter to ensure unique IDs
+
+  constructor(
+    private http: HttpClient,
+    private websocketService: WebsocketService
+  ) {
+    this.initializeWebSocket();
+  }
+
+  private initializeWebSocket(): void {
+    // Listen for initial alerts when connection is established
+    this.websocketService.initialAlerts.subscribe(alerts => {
+      console.log('📥 Received initial alerts from WebSocket:', alerts);
+      const parsedAlerts = this.parseAlerts(alerts);
+      // Sort alerts by timestamp descending (most recent first)
+      const sortedAlerts = parsedAlerts.sort((a, b) =>
+        new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+      );
+      this.alertsSubject.next(sortedAlerts);
+    });
+
+    // Listen for new alerts in real-time
+    this.websocketService.newAlerts.subscribe(alert => {
+      console.log('🚨 New alert received via WebSocket:', alert);
+      const currentAlerts = this.alertsSubject.value;
+      const parsedAlert = this.parseAlert(alert);
+      // Add new alert at the beginning of the array
+      this.alertsSubject.next([parsedAlert, ...currentAlerts]);
+    });
+
+    // Fallback: Load initial data via HTTP if WebSocket is not connected
+    this.websocketService.connectionStatus.subscribe(connected => {
+      if (connected) {
+        console.log('✅ WebSocket connected - using real-time updates');
+      } else {
+        console.log('⚠️ WebSocket disconnected - using HTTP fallback');
+        this.loadAlertsViaHttp();
+      }
+    });
+  }
+
+  private loadAlertsViaHttp(): void {
+    this.http.get<any[]>(`${this.apiUrl}/alerts`).subscribe(alerts => {
+      const parsedAlerts = this.parseAlerts(alerts);
+      // Sort alerts by timestamp descending (most recent first)
+      const sortedAlerts = parsedAlerts.sort((a, b) =>
+        new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
+      );
+      this.alertsSubject.next(sortedAlerts);
+    });
+  }
+
+  getAlerts(): Observable<Alert[]> {
+    return this.alerts$;
+  }
+
+  private parseAlerts(rawAlerts: any[]): Alert[] {
+    return rawAlerts.map(alert => this.parseAlert(alert));
+  }
+
+  private parseAlert(alert: any): Alert {
+    // If already parsed object from WebSocket
+    if (alert.id && alert.severity && alert.message) {
+      return {
+        id: alert.id,
+        timestamp: alert.timestamp || new Date().toISOString(),
+        severity: alert.severity.toLowerCase(),
+        type: alert.type || this.inferAlertType(alert.message),
+        message: alert.message,
+        source: alert.source || 'System',
+        process_name: alert.process_name,
+        process_id: alert.process_id,
+        process_path: alert.process_path,
+        details: alert.details || this.parseDetails(alert.message)
+      };
+    }
+
+    // Parse string format from old backend
+    const alertStr = typeof alert === 'string' ? alert : JSON.stringify(alert);
+    const match = alertStr.match(/\[(\w+)\]\s*\[([^\]]+)\]\s*\[([^\]]+)\]\s*(.+)/);
+
+    if (match) {
+      const [, severity, timestamp, source, message] = match;
+      return {
+        id: this.generateUniqueId(),
+        timestamp: timestamp,
+        severity: severity.toLowerCase() as any,
+        type: this.inferAlertType(message),
+        message: message,
+        source: source,
+        details: this.parseDetails(message)
+      };
+    }
+
+    // Fallback format
+    return {
+      id: this.generateUniqueId(),
+      timestamp: new Date().toISOString(),
+      severity: 'info',
+      type: 'Unknown',
+      message: alertStr,
+      source: 'System'
+    };
+  }
+
+  private generateUniqueId(): string {
+    // Combine timestamp, counter, and random number for guaranteed uniqueness
+    this.alertCounter++;
+    return `alert-${Date.now()}-${this.alertCounter}-${Math.floor(Math.random() * 10000)}`;
+  }
+
+  private inferAlertType(message: string): string {
+    if (message.includes('file') || message.includes('File')) return 'File Activity';
+    if (message.includes('process') || message.includes('Process')) return 'Process Activity';
+    if (message.includes('registry') || message.includes('Registry')) return 'Registry Activity';
+    if (message.includes('entropy')) return 'Entropy Analysis';
+    if (message.includes('ransomware')) return 'Ransomware Detection';
+    return 'System Event';
+  }
+
+  private parseDetails(message: string): any {
+    const details: any = {};
+
+    // Extract process info
+    const pidMatch = message.match(/PID[:\s]+(\d+)/i);
+    if (pidMatch) details.process_id = parseInt(pidMatch[1]);
+
+    const processMatch = message.match(/process[:\s]+([^\s,]+)/i);
+    if (processMatch) details.process_name = processMatch[1];
+
+    // Extract file paths
+    const pathMatch = message.match(/(?:path|file)[:\s]+([^\s,]+)/i);
+    if (pathMatch) details.file_path = pathMatch[1];
+
+    return details;
+  }
+
+  getSeverityColor(severity: string): string {
+    const colors: any = {
+      critical: '#ef4444',
+      high: '#f59e0b',
+      medium: '#3b82f6',
+      low: '#10b981',
+      info: '#6b7280'
+    };
+    return colors[severity] || colors.info;
+  }
+
+  clearAlerts(): void {
+    console.log('🗑️ Clearing all alerts');
+    this.alertsSubject.next([]);
+  }
+}

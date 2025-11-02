@@ -1,11 +1,11 @@
-import asyncio
 import redis.asyncio as redis
 import json
+import asyncio
+from typing import Optional
 
-from backend import LogManager
+from backend.utils.logging import LogManager
 from backend.core.channel import Channel
-from backend.core.event import Event, EventType
-from backend.core.messages import MessageType
+from backend.core.event import Event, EventType, Metadata, Payload
 
 
 class MessageBroker:
@@ -13,11 +13,16 @@ class MessageBroker:
         self.host = host
         self.port = port
         self.redis = None
+        self._event_loop: Optional[asyncio.AbstractEventLoop] = None
 
     async def _get_redis(self):
         if not self.redis:
             self.redis = redis.Redis(host=self.host, port=self.port, decode_responses=True)
         return self.redis
+
+    def set_event_loop(self, loop: asyncio.AbstractEventLoop):
+        """Set the event loop for sync publish operations"""
+        self._event_loop = loop
 
     async def publish(self, channel: Channel, event: Event):
         try:
@@ -35,41 +40,161 @@ class MessageBroker:
         except Exception as e:
             LogManager.get().error(f"Error publishing to {channel}: {e}", source="MessageBroker")
 
-    async def subscribe(self, channel: Channel):
+    def publish_sync(self, channel: Channel, event: Event):
+        """
+        Publish an event from synchronous context (e.g., callbacks).
+        This is thread-safe and can be called from non-async code.
+
+        Args:
+            channel: The channel to publish to
+            event: The event to publish
+
+        Note: set_event_loop() must be called before using this method
+        """
+        if not self._event_loop or self._event_loop.is_closed():
+            LogManager.get().debug(
+                "Event loop not set or closed. Skipping publish.",
+                source="MessageBroker"
+            )
+            return
+
+        try:
+            # Check if the event loop is still running before scheduling
+            if not self._event_loop.is_running():
+                LogManager.get().debug(
+                    f"Event loop is not running. Skipping publish to {channel}.",
+                    source="MessageBroker"
+                )
+                return
+
+            future = asyncio.run_coroutine_threadsafe(
+                self.publish(channel, event),
+                self._event_loop
+            )
+            # Don't wait for result, just schedule it
+            # If we need to wait, add a short timeout
+            # future.result(timeout=0.1)
+        except RuntimeError as e:
+            # Handle shutdown scenarios gracefully
+            if "shutdown" in str(e).lower() or "closed" in str(e).lower():
+                LogManager.get().debug(
+                    f"Cannot publish to {channel}: System is shutting down.",
+                    source="MessageBroker"
+                )
+            else:
+                LogManager.get().error(f"Runtime error publishing sync to {channel}: {e}", source="MessageBroker")
+        except Exception as e:
+            LogManager.get().error(f"Error publishing sync to {channel}: {e}", source="MessageBroker")
+
+    async def subscribe(self, channel: Channel, stop_check=None):
+        """
+        Subscribe to a channel and yield events.
+
+        Args:
+            channel: The channel to subscribe to
+            stop_check: Optional callable that returns True if subscription should stop
+        """
         redis_client = await self._get_redis()
         pubsub = redis_client.pubsub()
         await pubsub.subscribe(str(channel))
-        async for message in pubsub.listen():
-            # message is a dict like {type, channel, data, ...}
-            if message.get('type') == 'message':
-                raw = message.get('data')
 
-                if isinstance(raw, (bytes, bytearray)):
-                    raw = raw.decode('utf-8', errors='replace')
-                if isinstance(raw, str):
-                    try:
-                        payload = json.loads(raw)
-                    except json.JSONDecodeError:
-                        # Not JSON; wrap as UNKNOWN event
-                        yield Event(EventType.UNKNOWN, MessageType.from_str(raw))
+        try:
+            while True:
+                # Check if we should stop before waiting for messages
+                if stop_check and callable(stop_check) and stop_check():
+                    LogManager.get().debug(f"Stop requested for subscription to {channel}", source="MessageBroker")
+                    break
+
+                try:
+                    # Get message with timeout so we can check stop_check periodically
+                    message = await asyncio.wait_for(pubsub.get_message(ignore_subscribe_messages=True), timeout=0.5)
+
+                    if message is None:
+                        # No message received, continue to next iteration (will check stop_check)
                         continue
-                elif isinstance(raw, dict):
-                    payload = raw
-                else:
-                    # Unknown type; stringify
-                    yield Event(EventType.UNKNOWN, MessageType.from_str(str(raw)))
+
+                    # Process message
+                    if message.get('type') == 'message':
+                        raw = message.get('data')
+
+                        if isinstance(raw, (bytes, bytearray)):
+                            raw = raw.decode('utf-8', errors='replace')
+                        if isinstance(raw, str):
+                            try:
+                                payload = json.loads(raw)
+                            except json.JSONDecodeError:
+                                # Not JSON; skip invalid message
+                                LogManager.get().warning(f"Invalid JSON in message: {raw[:100]}", source="MessageBroker")
+                                continue
+                        elif isinstance(raw, dict):
+                            payload = raw
+                        else:
+                            # Unknown type; skip
+                            LogManager.get().warning(f"Unknown message type: {type(raw)}", source="MessageBroker")
+                            continue
+
+                        # Deserialize event with new metadata/payload structure
+                        try:
+                            metadata_dict = payload.get("metadata", {})
+                            payload_dict = payload.get("payload", {})
+
+                            # Reconstruct Metadata object
+                            event_type_str = metadata_dict.get("event_type", "SYSTEM")
+                            try:
+                                event_type = EventType[event_type_str]
+                            except (KeyError, AttributeError):
+                                event_type = EventType.SYSTEM
+
+                            metadata = Metadata(
+                                event_type=event_type,
+                                provider=metadata_dict.get("provider", "Unknown"),
+                                event_id=metadata_dict.get("event_id"),
+                                schema_version=metadata_dict.get("schema_version", "v1"),
+                                timestamp=metadata_dict.get("timestamp")
+                            )
+
+                            # Create Event object
+                            event = Event(metadata, Payload(payload_dict))
+                            yield event
+
+                        except Exception as e:
+                            LogManager.get().error(f"Error deserializing event: {e}", source="MessageBroker")
+                            continue
+
+                except asyncio.TimeoutError:
+                    # Timeout reached, loop will check stop_check again
                     continue
 
-                evt_type_val = payload.get("type", EventType.INFO.value)
-                try:
-                    evt_type = EventType(evt_type_val)
-                except ValueError:
-                    evt_type = EventType.INFO
-
-                evt_message = payload.get("message", "")
-                evt_details = payload.get("details")
-                yield Event(evt_type, MessageType.from_str(evt_message), evt_details)
+        finally:
+            # Ensure pubsub is properly closed
+            try:
+                await pubsub.unsubscribe(str(channel))
+                await pubsub.close()
+            except Exception as e:
+                LogManager.get().error(f"Error closing pubsub: {e}", source="MessageBroker")
 
     async def close(self):
         if self.redis:
             await self.redis.close()
+
+    def close_sync(self):
+        """Synchronously close the Redis connection."""
+        if self.redis:
+            try:
+                # Use asyncio.run to close the connection
+                import asyncio
+                try:
+                    loop = asyncio.get_event_loop()
+                    if loop.is_running():
+                        # If there's a running loop, we can't use asyncio.run
+                        # Just close the redis client without await
+                        import threading
+                        future = asyncio.run_coroutine_threadsafe(self.redis.close(), loop)
+                        future.result(timeout=2.0)
+                    else:
+                        asyncio.run(self.redis.close())
+                except RuntimeError:
+                    # No event loop, create one
+                    asyncio.run(self.redis.close())
+            except Exception as e:
+                LogManager.get().error(f"Error closing Redis connection: {e}", source="MessageBroker")

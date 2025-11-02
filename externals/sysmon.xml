@@ -1,0 +1,708 @@
+<?xml version="1.0"?>
+<Sysmon schemaversion="4.60">
+	<EventFiltering>
+  
+  		<!-- ============================
+		   PROCESS CREATION (Event ID 1)
+		   Purpose: Track all new processes created on the system.
+					Useful for detecting malware execution, suspicious tools, or persistence mechanisms.
+		   Filtering: Optionally exclude known safe system processes (e.g., explorer.exe, svchost.exe) to reduce noise. Focus on unsigned binaries or unusual paths.  
+		============================ -->
+		<RuleGroup name="" groupRelation="or">
+			<ProcessCreate onmatch="exclude">
+				<!--SECTION: Pandora FMS Rules -->
+							<Image condition="end with">tentacle_client.exe</Image> <!-- Tentacle execution, no patter parameters -->
+							<Image condition="end with">pandoraAgent.exe</Image> <!-- Agent execution, no patter parameters -->
+				<Image condition="end with">pandora_agent\util\curl.exe</Image> <!-- Curl calls from pandora util -->
+							<CommandLine condition="begin with">C:\Program Files\pandora_agent\util\</CommandLine>  <!-- Exclude default pandora util execution -->
+				<ParentImage condition="end with">PandoraAgent.exe</ParentImage>  <!-- Exclude Pandora agent execution of anything --> 
+				
+				<!--SECTION: Pandora FMS Tuning by our security team -->
+				<CommandLine condition="begin with">C:\Windows\System32\smartscreen.exe</CommandLine>
+				<Image condition="end with">C:\Windows\System32\mmc.exe</Image>
+
+				<!--SECTION: Microsoft Windows-->
+				<CommandLine condition="begin with"> "C:\Windows\system32\wermgr.exe" "-queuereporting_svc" </CommandLine> <!--Windows:Windows error reporting/telemetry-->
+				<CommandLine condition="begin with">C:\Windows\system32\DllHost.exe /Processid</CommandLine> <!--Windows-->
+				<CommandLine condition="begin with">C:\Windows\system32\wbem\wmiprvse.exe -Embedding</CommandLine> <!--Windows: WMI provider host-->
+				<CommandLine condition="begin with">C:\Windows\system32\wbem\wmiprvse.exe -secured -Embedding</CommandLine> <!--Windows: WMI provider host-->
+				<CommandLine condition="is">C:\Windows\system32\wermgr.exe -upload</CommandLine> <!--Windows:Windows error reporting/telemetry-->
+				<CommandLine condition="is">C:\Windows\system32\SearchIndexer.exe /Embedding</CommandLine> <!--Windows: Search Indexer-->
+				<CommandLine condition="is">C:\windows\system32\wermgr.exe -queuereporting</CommandLine> <!--Windows:Windows error reporting/telemetry-->
+				<CommandLine condition="is">\??\C:\Windows\system32\autochk.exe *</CommandLine> <!--Microsoft:Bootup: Auto Check Utility-->
+				<CommandLine condition="is">\SystemRoot\System32\smss.exe</CommandLine> <!--Microsoft:Bootup: Windows Session Manager-->
+				<CommandLine condition="is">C:\Windows\System32\RuntimeBroker.exe -Embedding</CommandLine> <!--Windows:Apps permissions [ https://fossbytes.com/runtime-broker-process-windows-10/ ] -->
+				<Image condition="is">C:\Program Files (x86)\Common Files\microsoft shared\ink\TabTip32.exe</Image> <!--Windows: Touch Keyboard and Handwriting Panel Helper-->
+				<Image condition="is">C:\Windows\System32\TokenBrokerCookies.exe</Image> <!--Windows: SSO sign-in assistant for MicrosoftOnline.com-->
+				<Image condition="is">C:\Windows\System32\plasrv.exe</Image> <!--Windows: Performance Logs and Alerts DCOM Server-->
+				<Image condition="is">C:\Windows\System32\wifitask.exe</Image> <!--Windows: Wireless Background Task-->
+				<Image condition="is">C:\Windows\system32\CompatTelRunner.exe</Image> <!--Windows: Customer Experience Improvement-->
+				<Image condition="is">C:\Windows\system32\PrintIsolationHost.exe</Image> <!--Windows: Printing-->
+				<Image condition="is">C:\Windows\system32\SppExtComObj.Exe</Image> <!--Windows: KMS activation-->
+				<Image condition="is">C:\Windows\system32\audiodg.exe</Image> <!--Windows: Launched constantly-->
+				<Image condition="is">C:\Windows\system32\conhost.exe</Image> <!--Windows: Command line interface host process-->
+				<Image condition="is">C:\Windows\system32\mobsync.exe</Image> <!--Windows: Network file syncing-->
+				<Image condition="is">C:\Windows\system32\musNotification.exe</Image> <!--Windows: Update pop-ups-->
+				<Image condition="is">C:\Windows\system32\musNotificationUx.exe</Image> <!--Windows: Update pop-ups-->
+				<Image condition="is">C:\Windows\system32\powercfg.exe</Image> <!--Microsoft:Power configuration management-->
+				<Image condition="is">C:\Windows\system32\sndVol.exe</Image> <!--Windows: Volume control-->
+				<Image condition="is">C:\Windows\system32\sppsvc.exe</Image> <!--Windows: Software Protection Service-->
+				<Image condition="is">C:\Windows\system32\wbem\WmiApSrv.exe</Image> <!--Windows: WMI performance adapter host process-->
+				<IntegrityLevel condition="is">AppContainer</IntegrityLevel> <!--Windows: Don't care about sandboxed processes right now. Will need to revisit this decision.-->
+				<ParentCommandLine condition="begin with">%%SystemRoot%%\system32\csrss.exe ObjectDirectory=\Windows</ParentCommandLine> <!--Windows:CommandShell: Triggered when programs use the command shell, but doesn't provide attribution for what caused it-->
+				<ParentCommandLine condition="is">C:\windows\system32\wermgr.exe -queuereporting</ParentCommandLine> <!--Windows:Windows error reporting/telemetry-->
+				<CommandLine condition="is">C:\WINDOWS\system32\devicecensus.exe UserCxt</CommandLine>
+				<CommandLine condition="is">C:\Windows\System32\usocoreworker.exe -Embedding</CommandLine>
+				<ParentImage condition="is">C:\Windows\system32\SearchIndexer.exe</ParentImage> <!--Windows:Search: Launches many uninteresting sub-processes-->
+				<!--SECTION: Windows:svchost-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k appmodel -s StateRepository</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k appmodel -p -s camsvc</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k appmodel</CommandLine> <!--Windows 10-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k appmodel -p -s tiledatamodelsvc</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k camera -s FrameServer</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k dcomlaunch -s LSM</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k dcomlaunch -s PlugPlay</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k defragsvc</CommandLine> <!--Windows defragmentation-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k devicesflow -s DevicesFlowUserSvc</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k imgsvc</CommandLine> <!--Microsoft:The Windows Image Acquisition Service-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localService -s EventSystem</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localService -s bthserv</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k LocalService -p -s BthAvctpSvc</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localService -s nsi</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localService -s w32Time</CommandLine>
+		  <CommandLine condition="is">C:\Windows\system32\svchost.exe -k localServiceAndNoImpersonation</CommandLine> <!--Windows: Network services-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localServiceAndNoImpersonation -p</CommandLine> <!--Windows: Network services-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localServiceNetworkRestricted -s Dhcp</CommandLine> <!--Windows: Network services-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localServiceNetworkRestricted -s EventLog</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localServiceNetworkRestricted -s TimeBrokerSvc</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localServiceNetworkRestricted -s WFDSConMgrSvc</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k LocalServiceNetworkRestricted -s BTAGService</CommandLine>
+				<CommandLine condition="is">C:\Windows\System32\svchost.exe -k LocalSystemNetworkRestricted -p -s NcbService</CommandLine> <!--Win10:1903:Network Connection Broker-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localServiceNetworkRestricted</CommandLine> <!--Windows: Network services-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localServiceAndNoImpersonation -s SensrSvc</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localServiceAndNoImpersonation -p -s SSDPSRV</CommandLine> <!--Windows:SSDP [ https://en.wikipedia.org/wiki/Simple_Service_Discovery_Protocol ] -->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localServiceNoNetwork</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localSystemNetworkRestricted -p -s WPDBusEnum</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localSystemNetworkRestricted -p -s fhsvc</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localSystemNetworkRestricted -s DeviceAssociationService</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localSystemNetworkRestricted -s NcbService</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localSystemNetworkRestricted -s SensorService</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localSystemNetworkRestricted -s TabletInputService</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localSystemNetworkRestricted -s UmRdpService</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localSystemNetworkRestricted -s WPDBusEnum</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localSystemNetworkRestricted -p -s NgcSvc</CommandLine> <!--Microsoft:Passport-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localServiceNetworkRestricted -p -s NgcCtnrSvc</CommandLine> <!--Microsoft:Passport Container-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localServiceAndNoImpersonation -s SCardSvr</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k netsvcs -p -s wuauserv</CommandLine>
+				<CommandLine condition="is">C:\Windows\System32\svchost.exe -k netsvcs -p -s SessionEnv</CommandLine> <!--Windows:Remote desktop configuration-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localSystemNetworkRestricted -s WdiSystemHost</CommandLine> <!--Windows: Diagnostic System Host [ http://www.blackviper.com/windows-services/diagnostic-system-host/ ] -->
+				<CommandLine condition="is">C:\Windows\System32\svchost.exe -k localSystemNetworkRestricted -p -s WdiSystemHost</CommandLine> <!--Windows: Diagnostic System Host [ http://www.blackviper.com/windows-services/diagnostic-system-host/ ] -->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k localSystemNetworkRestricted</CommandLine> <!--Windows-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k netsvcs -p -s wlidsvc</CommandLine> <!--Windows: Windows Live Sign-In Assistant [ https://www.howtogeek.com/howto/30348/what-are-wlidsvc.exe-and-wlidsvcm.exe-and-why-are-they-running/ ] -->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k netsvcs -p -s ncaSvc</CommandLine> <!--Windows: Network Connectivity Assistant [ http://www.blackviper.com/windows-services/network-connectivity-assistant/ ] -->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k netsvcs -s BDESVC</CommandLine> <!--Windows:Network: BitLocker Drive Encryption-->
+				<CommandLine condition="is">C:\Windows\System32\svchost.exe -k netsvcs -p -s BDESVC</CommandLine> <!--Microsoft:Win10:1903:Network: BitLocker Drive Encryption-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k netsvcs -p -s BITS</CommandLine> <!--Windows:Network: Background Intelligent File Transfer (BITS) -->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k netsvcs -s BITS</CommandLine> <!--Windows:Network: Background Intelligent File Transfer (BITS) -->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k netsvcs -s CertPropSvc</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k netsvcs -s DsmSvc</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k netsvcs -p -s Appinfo</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k netsvcs -s Gpsvc</CommandLine> <!--Windows:Network: Group Policy -->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k netsvcs -s ProfSvc</CommandLine> <!--Windows: Network services-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k netsvcs -s SENS</CommandLine> <!--Windows: Network services-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k netsvcs -s SessionEnv</CommandLine> <!--Windows: Network services-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k netsvcs -s Themes</CommandLine> <!--Windows: Network services-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k netsvcs -s Winmgmt</CommandLine> <!--Windows: Windows Management Instrumentation (WMI) -->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k netsvcs</CommandLine> <!--Windows: Network services-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k networkService -p -s DoSvc</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k networkService -s Dnscache</CommandLine> <!--Windows:Network: DNS caching, other uses -->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k networkService -s LanmanWorkstation</CommandLine> <!--Windows:Network: "Workstation" service, used for SMB file-sharing connections and RDP-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k networkService -s NlaSvc</CommandLine> <!--Windows:Network: Network Location Awareness-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k networkService -s TermService</CommandLine> <!--Windows:Network: Terminal Services (RDP)-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k networkService</CommandLine> <!--Windows: Network services-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k networkService -p</CommandLine> <!--Windows: Network services-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k networkServiceNetworkRestricted</CommandLine> <!--Windows: Network services-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k rPCSS</CommandLine> <!--Windows Services-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k secsvcs</CommandLine>
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k swprv</CommandLine> <!--Microsoft:Software Shadow Copy Provider-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k unistackSvcGroup</CommandLine> <!--Windows 10-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k utcsvc</CommandLine> <!--Windows Services-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k wbioSvcGroup</CommandLine> <!--Windows Services-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k werSvcGroup</CommandLine> <!--Windows: ErrorReporting-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k wusvcs -p -s WaaSMedicSvc</CommandLine> <!--Windows: Update Medic Service [ https://www.thewindowsclub.com/windows-update-medic-service ] -->
+				<CommandLine condition="is">C:\Windows\System32\svchost.exe -k wsappx -p -s ClipSVC</CommandLine> <!--Windows:Apps: Client License Service-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k wsappx -p -s AppXSvc</CommandLine> <!--Windows:Apps: AppX Deployment Service-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k wsappx -s ClipSVC</CommandLine> <!--Windows:Apps: Client License Service-->
+				<CommandLine condition="is">C:\Windows\system32\svchost.exe -k wsappx</CommandLine> <!--Windows:Apps [ https://www.howtogeek.com/320261/what-is-wsappx-and-why-is-it-running-on-my-pc/ ] -->
+				<ParentCommandLine condition="is">C:\Windows\system32\svchost.exe -k netsvcs</ParentCommandLine> <!--Windows: Network services: Spawns Consent.exe-->
+				<ParentCommandLine condition="is">C:\Windows\system32\svchost.exe -k localSystemNetworkRestricted</ParentCommandLine> <!--Windows-->
+				<CommandLine condition="is">C:\Windows\system32\deviceenroller.exe /c /AutoEnrollMDM</CommandLine> <!--Windows: AzureAD device enrollment agent-->
+				<!--SECTION: Microsoft:Edge-->
+				<CommandLine condition="begin with">"C:\Program Files (x86)\Microsoft\Edge Dev\Application\msedge.exe" --type=</CommandLine>
+				<!--SECTION: Microsoft:dotNet-->
+				<CommandLine condition="begin with">C:\Windows\Microsoft.NET\Framework\v4.0.30319\ngen.exe</CommandLine> <!--Microsoft:DotNet-->
+				<CommandLine condition="begin with">C:\WINDOWS\Microsoft.NET\Framework64\v4.0.30319\Ngen.exe</CommandLine> <!--Microsoft:DotNet-->
+				<CommandLine condition="begin with">C:\Windows\Microsoft.NET\Framework\v4.0.30319\ngentask.exe</CommandLine> <!--Microsoft:DotNet-->
+				<CommandLine condition="begin with">C:\WINDOWS\Microsoft.NET\Framework64\v4.0.30319\ngentask.exe</CommandLine> <!--Microsoft:DotNet-->
+				<Image condition="is">C:\Windows\Microsoft.NET\Framework64\v4.0.30319\mscorsvw.exe</Image> <!--Microsoft:DotNet-->
+				<Image condition="is">C:\Windows\Microsoft.NET\Framework\v4.0.30319\mscorsvw.exe</Image> <!--Microsoft:DotNet-->
+				<Image condition="is">C:\Windows\Microsoft.Net\Framework64\v3.0\WPF\PresentationFontCache.exe</Image> <!--Windows: Font cache service-->
+				<ParentCommandLine condition="begin with">C:\Windows\Microsoft.NET\Framework64\v4.0.30319\ngentask.exe</ParentCommandLine>
+				<ParentImage condition="is">C:\Windows\Microsoft.NET\Framework64\v4.0.30319\mscorsvw.exe</ParentImage> <!--Microsoft:DotNet-->
+				<ParentImage condition="is">C:\Windows\Microsoft.NET\Framework64\v4.0.30319\ngentask.exe</ParentImage> <!--Microsoft:DotNet-->
+				<ParentImage condition="is">C:\Windows\Microsoft.NET\Framework\v4.0.30319\mscorsvw.exe</ParentImage> <!--Microsoft:DotNet-->
+				<ParentImage condition="is">C:\Windows\Microsoft.NET\Framework\v4.0.30319\ngentask.exe</ParentImage> <!--Microsoft:DotNet: Spawns thousands of ngen.exe processes-->
+				<!--SECTION: Microsoft:Office-->
+				<Image condition="is">C:\Program Files\Microsoft Office\Office16\MSOSYNC.EXE</Image> <!--Microsoft:Office: Background process for SharePoint/Office365 connectivity-->
+				<Image condition="is">C:\Program Files (x86)\Microsoft Office\Office16\MSOSYNC.EXE</Image> <!--Microsoft:Office: Background process for SharePoint/Office365 connectivity-->
+				<Image condition="is">C:\Program Files\Common Files\Microsoft Shared\OfficeSoftwareProtectionPlatform\OSPPSVC.EXE</Image> <!--Microsoft:Office: Licensing service-->
+				<Image condition="is">C:\Program Files\Microsoft Office\Office16\msoia.exe</Image> <!--Microsoft:Office: Telemetry collector-->
+				<Image condition="is">C:\Program Files (x86)\Microsoft Office\root\Office16\officebackgroundtaskhandler.exe</Image>
+				<!--SECTION: Microsoft:Office:Click2Run-->
+				<Image condition="is">C:\Program Files\Common Files\Microsoft Shared\ClickToRun\OfficeC2RClient.exe</Image> <!--Microsoft:Office: Background process-->
+				<ParentImage condition="is">C:\Program Files\Common Files\Microsoft Shared\ClickToRun\OfficeClickToRun.exe</ParentImage> <!--Microsoft:Office: Background process-->
+				<ParentImage condition="is">C:\Program Files\Common Files\Microsoft Shared\ClickToRun\OfficeC2RClient.exe</ParentImage> <!--Microsoft:Office: Background process-->
+				<!--SECTION: Windows: Media player-->
+				<Image condition="is">C:\Program Files\Windows Media Player\wmpnscfg.exe</Image> <!--Windows: Windows Media Player Network Sharing Service Configuration Application-->
+				<!--SECTION: Google-->
+				<CommandLine condition="begin with">"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe" --type=</CommandLine> <!--Google:Chrome: massive command-line arguments-->
+				<CommandLine condition="begin with">"C:\Program Files\Google\Chrome\Application\chrome.exe" --type=</CommandLine> <!--Google:Chrome: massive command-line arguments-->
+			</ProcessCreate>
+	  	</RuleGroup>
+
+		<!-- ============================
+		   FILE CREATION TIME RETROACTIVELY CHANGED IN THE FILESYSTEM (Event ID 2)
+		   Purpose: Detect attempts to tamper with file timestamps to evade forensic analysis.
+					Malware may modify CreationTime, LastWriteTime, or LastAccessTime to hide activity.
+		   Filtering: Exclude normal system operations such as Windows update or backup processes; include only suspicious executables or user-writable directories like %TEMP%.
+		============================ -->
+		<RuleGroup name="" groupRelation="or">
+			<FileCreateTime onmatch="include">
+				<Image name="T1099" condition="begin with">C:\Users</Image> <!--Look for timestomping in user area, usually nothing should be doing that here-->
+				<TargetFilename name="T1099" condition="end with">.exe</TargetFilename> <!--Look for backdated executables anywhere-->
+				<Image name="T1099" condition="begin with">\Device\HarddiskVolumeShadowCopy</Image> <!--Nothing should be written here | Credit: @SBousseaden [ https://twitter.com/SBousseaden/status/1133030955407630336 ] -->
+			</FileCreateTime>
+  	  	</RuleGroup>
+		
+  		<!-- ============================
+		   NETWORK CONNECTION INITIATED (Event ID 3)
+		   Purpose: Monitor outgoing network connections from processes.
+					Malware often contacts C2 servers, downloads payloads, or spreads laterally.
+		   Filtering:  
+		============================ -->
+		<RuleGroup name="" groupRelation="or">
+			<NetworkConnect onmatch="exclude">
+				<!--SECTION: Microsoft-->
+				<Image condition="begin with">C:\ProgramData\Microsoft\Windows Defender\Platform\</Image>
+				<Image condition="end with">AppData\Local\Microsoft\Teams\current\Teams.exe</Image> <!--Microsoft: Teams-->
+				<DestinationHostname condition="end with">.microsoft.com</DestinationHostname> <!--Microsoft:Update delivery-->
+				<DestinationHostname condition="end with">microsoft.com.akadns.net</DestinationHostname> <!--Microsoft:Update delivery-->
+				<DestinationHostname condition="end with">microsoft.com.nsatc.net</DestinationHostname> <!--Microsoft:Update delivery-->
+				<!--OCSP known addresses-->
+				<DestinationIp condition="is">23.4.43.27</DestinationIp> <!--Digicert [ https://otx.alienvault.com/indicator/ip/23.4.43.27 ] -->
+				<DestinationIp condition="is">72.21.91.29</DestinationIp> <!--Digicert [ https://otx.alienvault.com/indicator/ip/72.21.91.29 ] -->
+				<!--Section: Loopback Addresses-->
+				<DestinationIp condition="is">127.0.0.1</DestinationIp> <!--Credit @ITProPaul-->
+				<DestinationIp condition="begin with">fe80:0:0:0</DestinationIp> <!--Credit @ITProPaul-->
+			</NetworkConnect>
+		</RuleGroup>
+  
+  		<!-- ============================
+		   PROCESS ENDED (Event ID 5)
+		   Purpose: Track termination of processes, especially those that were suspicious or short-lived (may indicate malicious execution or self-deleting malware).
+		   Filtering:Optionally ignore system processes that frequently start and stop, focus on unexpected or high-privilege processes.
+		============================ -->
+		<RuleGroup name="" groupRelation="or">
+			<ProcessTerminate onmatch="exclude">
+			</ProcessTerminate>
+  		</RuleGroup>
+
+		<!-- ============================
+		   DRIVER LOADED INTO KERNEL (Event ID 6)
+		   Purpose: Kernel driver loading can be malicious if unsigned or loaded from non-standard paths.
+		   Filtering: Only include drivers loaded from unusual paths or unsigned to reduce false positives.
+		============================ -->
+		<RuleGroup name="" groupRelation="or">
+			<DriverLoad onmatch="exclude">
+				<Signature condition="contains">microsoft</Signature> <!--Exclude signed Microsoft drivers-->
+				<Signature condition="contains">windows</Signature> <!--Exclude signed Microsoft drivers-->
+				<Signature condition="begin with">Intel </Signature> <!--Exclude signed Intel drivers-->
+			</DriverLoad>
+		</RuleGroup>
+
+		<!-- ============================
+		   IMAGE LOAD (Event ID 7)
+		   Purpose: Detect malicious DLL or EXE loads into processes. Malware often injects 
+		   unsigned DLLs or loads from unusual locations to evade detection.
+		   Filtering: Exclude known safe system paths to reduce noise.
+		============================ -->
+		<RuleGroup name="" groupRelation="or">
+			<ImageLoad onmatch="exclude">
+				<Signature condition="contains">microsoft</Signature> <!--Exclude signed Microsoft drivers-->
+				<Signature condition="contains">windows</Signature> <!--Exclude signed Microsoft drivers-->
+				<Signature condition="begin with">Intel </Signature> <!--Exclude signed Intel drivers-->
+			</ImageLoad>
+		</RuleGroup>
+
+		<RuleGroup name="" groupRelation="or">
+			<ImageLoad onmatch="include">
+				<!-- Include everything else (possibly suspicious) -->
+				<Image condition="end with">.dll</Image>
+				<Image condition="end with">.exe</Image>
+
+				<!-- Only include events where signature is missing or invalid -->
+				<Signed condition="is">false</Signed>
+
+				<!-- Focus on high-risk processes -->
+				<Image condition="is">explorer.exe</Image>
+				<Image condition="is">winlogon.exe</Image>
+				<Image condition="is">lsass.exe</Image>
+				<Image condition="is">powershell.exe</Image>
+			</ImageLoad>
+		</RuleGroup>
+	  
+		<!-- ============================
+		   REMOTE THREAD CREATION (Event ID 8)
+		   Purpose: Detect potential process injection activity. Malware often creates remote threads 
+		   in high-privilege processes like lsass.exe, explorer.exe, or winlogon.exe.
+		   Filtering: Focus on high-value target processes and suspicious source processes to reduce noise.
+		============================ -->	
+		<RuleGroup name="" groupRelation="or">
+			<CreateRemoteThread onmatch="exclude">
+				<!--COMMENT: Exclude mostly-safe sources and log anything else.-->
+				<SourceImage condition="is">C:\Windows\system32\wbem\WmiPrvSE.exe</SourceImage>
+				<SourceImage condition="is">C:\Windows\system32\svchost.exe</SourceImage>
+				<SourceImage condition="is">C:\Windows\system32\wininit.exe</SourceImage>
+				<SourceImage condition="is">C:\Windows\system32\csrss.exe</SourceImage>
+				<SourceImage condition="is">C:\Windows\system32\services.exe</SourceImage>
+				<SourceImage condition="is">C:\Windows\system32\winlogon.exe</SourceImage>
+				<SourceImage condition="is">C:\Windows\system32\audiodg.exe</SourceImage>
+				<StartModule condition="is">C:\Windows\system32\kernel32.dll</StartModule>
+				<TargetImage condition="is">C:\Program Files (x86)\Google\Chrome\Application\chrome.exe</TargetImage>
+			</CreateRemoteThread>
+		</RuleGroup>
+
+        <!-- ============================
+		   REGISTRY MODIFICATION (Event ID 12 & 13 & 14)
+		   Purpose: These events monitor creation, modification, and deletion of registry keys and values.
+		            Attackers often modify the registry to achieve persistence, privilege escalation,
+		            or to disable security controls. Monitoring these events helps detect:
+		                - Autorun key modifications (for persistence)
+		                - Security or system policy tampering
+		                - Changes in Windows Defender or firewall settings
+		                - Disabling or hijacking legitimate services or drivers
+		   Filtering: - Exclude known benign system or software updates (e.g., Windows Update, antivirus)
+		              - Focus on registry paths such as:
+		                HKLM\SYSTEM\CurrentControlSet\Services\
+		                HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\
+                      - Optionally include suspicious modification attempts under user hive (HKCU)
+                      - Avoid excessive noise by excluding installer-related modifications or trusted vendors.
+		============================ -->
+        <RuleGroup name="" groupRelation="or">
+            <RegistryEvent onmatch="include">
+                <!-- Autorun or Startups -->
+                <!-- ADDITIONAL REFERENCE: [ http://www.ghacks.net/2016/06/04/windows-automatic-startup-locations/ ]  -->
+                <!-- ADDITIONAL REFERENCE: [ https://view.officeapps.live.com/op/view.aspx?src=https://arsenalrecon.com/downloads/resources/Registry_Keys_Related_to_Autorun.ods ]  -->
+                <!-- ADDITIONAL REFERENCE: [ http://www.silentrunners.org/launchpoints.html ]  -->
+                <!-- ADDITIONAL REFERENCE: [ https://www.microsoftpressstore.com/articles/article.aspx?p=2762082&seqNum=2 ]  -->
+                <!-- ADDITIONAL REFERENCE: [ https://web.archive.org/web/20200116001643/http://scholarworks.rit.edu/cgi/viewcontent.cgi?article=1533&context=theses | Understanding malware autostart techniques - Matthew Gottlieb ]  -->
+                <TargetObject name="T1060,RunKey" condition="contains">CurrentVersion\Run</TargetObject>
+                <!-- Windows: Wildcard for Run keys, including RunOnce, RunOnceEx, RunServices, RunServicesOnce [Also covers terminal server]  -->
+                <TargetObject name="T1060,RunPolicy" condition="contains">Policies\Explorer\Run</TargetObject>
+                <!-- Windows: Alternate runs keys | Credit @ion-storm -->
+                <TargetObject name="T1484" condition="contains">Group Policy\Scripts</TargetObject>
+                <!-- Windows: Group policy scripts -->
+                <TargetObject name="T1484" condition="contains">Windows\System\Scripts</TargetObject>
+                <!-- Windows: Wildcard for Logon, Loggoff, Shutdown -->
+                <TargetObject name="T1060" condition="contains">CurrentVersion\Windows\Load</TargetObject>
+                <!-- Windows: [ https://msdn.microsoft.com/en-us/library/jj874148.aspx ]  -->
+                <TargetObject name="T1060" condition="contains">CurrentVersion\Windows\Run</TargetObject>
+                <!-- Windows: [ https://msdn.microsoft.com/en-us/library/jj874148.aspx ]  -->
+                <TargetObject name="T1060" condition="contains">CurrentVersion\Winlogon\Shell</TargetObject>
+                <!-- Windows: [ https://msdn.microsoft.com/en-us/library/ms838576(v=winembedded.5).aspx ]  -->
+                <TargetObject name="T1060" condition="contains">CurrentVersion\Winlogon\System</TargetObject>
+                <!-- Windows [ https://www.exterminate-it.com/malpedia/regvals/zlob-dns-changer/118 ]  -->
+                <TargetObject condition="begin with">HKLM\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\Notify</TargetObject>
+                <!-- Windows: Autorun location [ https://attack.mitre.org/wiki/Technique/T1004 ] [ https://www.cylance.com/windows-registry-persistence-part-2-the-run-keys-and-search-order ]  -->
+                <TargetObject condition="begin with">HKLM\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\Shell</TargetObject>
+                <!-- Windows: [ https://technet.microsoft.com/en-us/library/ee851671.aspx ]  -->
+                <TargetObject condition="begin with">HKLM\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\Userinit</TargetObject>
+                <!-- Windows: Autorun location [ https://www.cylance.com/windows-registry-persistence-part-2-the-run-keys-and-search-order ]  -->
+                <TargetObject condition="begin with">HKLM\Software\WOW6432Node\Microsoft\Windows NT\CurrentVersion\Drivers32</TargetObject>
+                <!-- Windows: Legacy driver loading | Credit @ion-storm  -->
+                <TargetObject condition="begin with">HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\BootExecute</TargetObject>
+                <!-- Windows: Autorun | Credit @ion-storm | [ https://www.cylance.com/windows-registry-persistence-part-2-the-run-keys-and-search-order ]  -->
+                <TargetObject condition="begin with">HKLM\Software\Microsoft\Windows NT\CurrentVersion\AeDebug</TargetObject>
+                <!-- Windows: Automatic program crash debug program [ https://www.symantec.com/security_response/writeup.jsp?docid=2007-050712-5453-99&tabid=2 ]  -->
+                <TargetObject condition="contains">UserInitMprLogonScript</TargetObject>
+                <!-- Windows: Legacy logon script environment variable [ http://www.hexacorn.com/blog/2014/11/14/beyond-good-ol-run-key-part-18/ ]  -->
+                <TargetObject name="T1112,ChangeStartupFolderPath" condition="end with">user shell folders\startup</TargetObject>
+                <!-- Monitor changes to Startup folder location for monitoring evasion | Credit @SBousseaden -->
+                <!-- Services -->
+                <TargetObject name="T1031,T1050" condition="end with">\ServiceDll</TargetObject>
+                <!-- Windows: Points to a service's DLL [ https://blog.cylance.com/windows-registry-persistence-part-1-introduction-attack-phases-and-windows-services ]  -->
+                <TargetObject name="T1031,T1050" condition="end with">\ServiceManifest</TargetObject>
+                <!-- Windows: Manifest pointing to service's DLL [ https://www.geoffchappell.com/studies/windows/win32/services/svchost/index.htm ]  -->
+                <TargetObject name="T1031,T1050" condition="end with">\ImagePath</TargetObject>
+                <!-- Windows: Points to a service's EXE [ https://attack.mitre.org/wiki/Technique/T1050 ]  -->
+                <TargetObject name="T1031,T1050" condition="end with">\Start</TargetObject>
+                <!-- Windows: Services start mode changes (Disabled, Automatically, Manual) -->
+                <!-- RDP -->
+                <TargetObject name="RDP port change" condition="end with">Control\Terminal Server\WinStations\RDP-Tcp\PortNumber</TargetObject>
+                <!-- Windows: RDP port change under Control [ https://blog.menasec.net/2019/02/of-rdp-hijacking-part1-remote-desktop.html ] -->
+                <TargetObject name="RDP port change" condition="end with">Control\Terminal Server\fSingleSessionPerUser</TargetObject>
+                <!-- Windows: Allow same user to have mutliple RDP sessions, to hide from admin being impersonated -->
+                <TargetObject name="ModifyRemoteDesktopState" condition="end with">fDenyTSConnections</TargetObject>
+                <!-- Windows: Attacker turning on RDP -->
+                <TargetObject condition="end with">LastLoggedOnUser</TargetObject>
+                <!-- Windows: Changing last-logged in user -->
+                <TargetObject name="ModifyRemoteDesktopPort" condition="end with">RDP-tcp\PortNumber</TargetObject>
+                <!-- Windows: Changing RDP port to evade IDS -->
+                <TargetObject condition="end with">Services\PortProxy\v4tov4</TargetObject>
+                <!-- Windows: Changing RDP port to evade IDS -->
+                <!-- CLSID launch commands and Default File Association changes -->
+                <TargetObject name="T1042" condition="contains">\command\</TargetObject>
+                <!-- Windows: Sensitive sub-key under file associations and CLSID that map to launch command -->
+                <TargetObject name="T1122" condition="contains">\ddeexec\</TargetObject>
+                <!-- Windows: Sensitive sub-key under file associations and CLSID that map to launch command -->
+                <TargetObject name="T1122" condition="contains">{86C86720-42A0-1069-A2E8-08002B30309D}</TargetObject>
+                <!-- Windows: Tooltip handler -->
+                <TargetObject name="T1042" condition="contains">exefile</TargetObject>
+                <!-- Windows Executable handler, to log any changes not already monitored -->
+                <!-- Windows COM -->
+                <TargetObject name="T1122" condition="end with">\InprocServer32\(Default)</TargetObject>
+                <!-- Windows:COM Object Hijacking [ https://blog.gdatasoftware.com/2014/10/23941-com-object-hijacking-the-discreet-way-of-persistence ] | Credit @ion-storm  -->
+                <!-- Windows shell visual modifications used by malware -->
+                <TargetObject name="T1158" condition="end with">\Hidden</TargetObject>
+                <!-- Windows:Explorer: Some types of malware try to hide their hidden system files from the user, good signal event  -->
+                <TargetObject name="T1158" condition="end with">\ShowSuperHidden</TargetObject>
+                <!-- Windows:Explorer: Some types of malware try to hide their hidden system files from the user, good signal event [ Example: https://www.symantec.com/security_response/writeup.jsp?docid=2007-061811-4341-99&tabid=2 ]  -->
+                <TargetObject name="T1158" condition="end with">\HideFileExt</TargetObject>
+                <!-- Windows:Explorer: Some malware hides file extensions to make diagnosis/disinfection more daunting to novice users  -->
+                <!-- Windows shell hijack and modifications -->
+                <TargetObject condition="contains">Classes\*\</TargetObject>
+                <!-- Windows:Explorer: [ http://www.silentrunners.org/launchpoints.html ]  -->
+                <TargetObject condition="contains">Classes\AllFilesystemObjects\</TargetObject>
+                <!-- Windows:Explorer: [ http://www.silentrunners.org/launchpoints.html ]  -->
+                <TargetObject condition="contains">Classes\Directory\</TargetObject>
+                <!-- Windows:Explorer: [ https://stackoverflow.com/questions/1323663/windows-shell-context-menu-option ]  -->
+                <TargetObject condition="contains">Classes\Drive\</TargetObject>
+                <!-- Windows:Explorer: [ https://stackoverflow.com/questions/1323663/windows-shell-context-menu-option ]  -->
+                <TargetObject condition="contains">Classes\Folder\</TargetObject>
+                <!-- Windows:Explorer: ContextMenuHandlers, DragDropHandlers, CopyHookHandlers, [ https://stackoverflow.com/questions/1323663/windows-shell-context-menu-option ]  -->
+                <TargetObject condition="contains">Classes\PROTOCOLS\</TargetObject>
+                <!-- Windows:Explorer: Protocol handlers -->
+                <TargetObject condition="contains">ContextMenuHandlers\</TargetObject>
+                <!-- Windows: [ http://oalabs.openanalysis.net/2015/06/04/malware-persistence-hkey_current_user-shell-extension-handlers/ ]  -->
+                <TargetObject condition="contains">CurrentVersion\Shell</TargetObject>
+                <!-- Windows: Shell Folders, ShellExecuteHooks, ShellIconOverloadIdentifers, ShellServiceObjects, ShellServiceObjectDelayLoad [ http://oalabs.openanalysis.net/2015/06/04/malware-persistence-hkey_current_user-shell-extension-handlers/ ]  -->
+                <TargetObject condition="begin with">HKLM\Software\Microsoft\Windows\CurrentVersion\explorer\ShellExecuteHooks</TargetObject>
+                <!-- Windows: ShellExecuteHooks -->
+                <TargetObject condition="begin with">HKLM\Software\Microsoft\Windows\CurrentVersion\explorer\ShellServiceObjectDelayLoad</TargetObject>
+                <!-- Windows: ShellExecuteHooks -->
+                <TargetObject condition="begin with">HKLM\Software\Microsoft\Windows\CurrentVersion\explorer\ShellIconOverlayIdentifiers</TargetObject>
+                <!-- Windows: ShellExecuteHooks -->
+                <!-- AppPaths hijacking -->
+                <TargetObject condition="begin with">HKLM\Software\Microsoft\Windows\CurrentVersion\App Paths\</TargetObject>
+                <!-- Windows: Credit to @Hexacorn [ http://www.hexacorn.com/blog/2013/01/19/beyond-good-ol-run-key-part-3/ ]  -->
+                <!-- Terminal service boobytrap -->
+                <TargetObject condition="begin with">HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp\InitialProgram</TargetObject>
+                <!-- Windows:RDP: Note other Terminal Server run keys are handled by another wildcard already -->
+                <!-- Group Policy integrity -->
+                <TargetObject name="T1484" condition="begin with">HKLM\Software\Microsoft\Windows NT\CurrentVersion\Winlogon\GPExtensions\</TargetObject>
+                <!-- Windows: Group Policy internally uses a plug-in architecture that nothing should be modifying -->
+                <!-- Winsock and Winsock2 -->
+                <TargetObject condition="begin with">HKLM\SYSTEM\CurrentControlSet\Services\WinSock</TargetObject>
+                <!-- Windows: Wildcard, includes Winsock and Winsock2 -->
+                <TargetObject condition="end with">\ProxyServer</TargetObject>
+                <!-- Windows: System and user proxy server -->
+                <!-- Credential providers -->
+                <TargetObject condition="begin with">HKLM\Software\Microsoft\Windows\CurrentVersion\Authentication\Credential Provider</TargetObject>
+                <!-- Wildcard, includes Credential Providers and Credential Provider Filters -->
+                <TargetObject name="T1101" condition="begin with">HKLM\SYSTEM\CurrentControlSet\Control\Lsa\</TargetObject>
+                <!--  [ https://attack.mitre.org/wiki/Technique/T1131 ] [ https://attack.mitre.org/wiki/Technique/T1101 ]  -->
+                <TargetObject condition="begin with">HKLM\SYSTEM\CurrentControlSet\Control\SecurityProviders</TargetObject>
+                <!-- Windows: Changes to WDigest-UseLogonCredential for password scraping [ https://www.trustedsec.com/april-2015/dumping-wdigest-creds-with-meterpreter-mimikatzkiwi-in-windows-8-1/ ]  -->
+                <TargetObject condition="begin with">HKLM\Software\Microsoft\Netsh</TargetObject>
+                <!-- Windows: Netsh helper DLL [ https://attack.mitre.org/wiki/Technique/T1128 ]  -->
+                <TargetObject condition="contains">Software\Microsoft\Windows\CurrentVersion\Internet Settings\ProxyEnable</TargetObject>
+                <!-- Windows: Malware often disables a web proxy for 2nd stage downloads  -->
+                <!-- Networking -->
+                <TargetObject condition="begin with">HKLM\SYSTEM\CurrentControlSet\Control\NetworkProvider\Order\</TargetObject>
+                <!-- Windows: Order of network providers that are checked to connect to destination [ https://www.malwarearchaeology.com/cheat-sheets ]  -->
+                <TargetObject condition="begin with">HKLM\Software\Microsoft\Windows NT\CurrentVersion\NetworkList\Profiles</TargetObject>
+                <!-- Windows: | Credit @ion-storm  -->
+                <TargetObject name="T1089" condition="end with">\EnableFirewall</TargetObject>
+                <!-- Windows: Monitor for firewall disablement, all firewall profiles [ https://attack.mitre.org/wiki/Technique/T1089 ]  -->
+                <TargetObject name="T1089" condition="end with">\DoNotAllowExceptions</TargetObject>
+                <!-- Windows: Monitor for firewall disablement, all firewall profiles [ https://attack.mitre.org/wiki/Technique/T1089 ]  -->
+                <TargetObject condition="begin with">HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\StandardProfile\AuthorizedApplications\List</TargetObject>
+                <!-- Windows Firewall authorized applications for all networks| Credit @ion-storm  -->
+                <TargetObject condition="begin with">HKLM\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\DomainProfile\AuthorizedApplications\List</TargetObject>
+                <!-- Windows Firewall authorized applications for domain networks  -->
+                <!-- DLLs that get injected into every process at launch -->
+                <TargetObject name="T1103" condition="begin with">HKLM\Software\Microsoft\Windows NT\CurrentVersion\Windows\Appinit_Dlls\</TargetObject>
+                <!-- Windows: Feature disabled by default [ https://attack.mitre.org/wiki/Technique/T1103 ]  -->
+                <TargetObject name="T1103" condition="begin with">HKLM\Software\Wow6432Node\Microsoft\Windows NT\CurrentVersion\Windows\Appinit_Dlls\</TargetObject>
+                <!-- Windows: Feature disabled by default [ https://attack.mitre.org/wiki/Technique/T1103 ]  -->
+                <TargetObject condition="begin with">HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\AppCertDlls\</TargetObject>
+                <!-- Windows: Credit to @Hexacorn [ http://www.hexacorn.com/blog/2013/01/19/beyond-good-ol-run-key-part-3/ ] [ https://blog.comodo.com/malware/trojware-win32-trojanspy-volisk-a/ ]  -->
+                <!-- Office -->
+                <TargetObject name="T1137" condition="contains">Microsoft\Office\Outlook\Addins\</TargetObject>
+                <!-- Microsoft:Office: Outlook add-ins, access to sensitive data and often cause issues -->
+                <TargetObject name="T1137" condition="contains">Office Test\</TargetObject>
+                <!--  Microsoft:Office: Persistence method [ http://www.hexacorn.com/blog/2014/04/16/beyond-good-ol-run-key-part-10/ ] | Credit @Hexacorn  -->
+                <TargetObject name="Context,ProtectedModeExitOrMacrosUsed" condition="contains">Security\Trusted Documents\TrustRecords</TargetObject>
+                <!-- Microsoft:Office: Monitor when "Enable editing" or "Enable macros" is used | Credit @OutflankNL | [ https://outflank.nl/blog/2018/01/16/hunting-for-evil-detect-macros-being-executed/ ]  -->
+                <TargetObject name="Context,ContactedDomain" condition="end with">\EnableBHO</TargetObject>
+                <!-- Microsoft:Office: Contacted domains stored here 'HKEY_CURRENT_USER\<SID>\SOFTWARE\Microsoft\Office\16.0\Common\Internet\Server Cache\<domain>\EnableBHO'  -->
+                <!-- IE -->
+                <TargetObject name="T1176" condition="contains">Internet Explorer\Toolbar\</TargetObject>
+                <!-- Microsoft:InternetExplorer: Machine and user [ Example: https://www.exterminate-it.com/malpedia/remove-mywebsearch ]  -->
+                <TargetObject name="T1176" condition="contains">Internet Explorer\Extensions\</TargetObject>
+                <!-- Microsoft:InternetExplorer: Machine and user [ Example: https://www.exterminate-it.com/malpedia/remove-mywebsearch ]  -->
+                <TargetObject name="T1176" condition="contains">Browser Helper Objects\</TargetObject>
+                <!-- Microsoft:InternetExplorer: Machine and user [ https://msdn.microsoft.com/en-us/library/bb250436(v=vs.85).aspx ]  -->
+                <TargetObject condition="end with">\DisableSecuritySettingsCheck</TargetObject>
+                <TargetObject condition="end with">\3\1206</TargetObject>
+                <!-- Microsoft:InternetExplorer: Malware sometimes assures scripting is on in Internet Zone [ https://support.microsoft.com/en-us/help/182569/internet-explorer-security-zones-registry-entries-for-advanced-users ]  -->
+                <TargetObject condition="end with">\3\2500</TargetObject>
+                <!-- Microsoft:InternetExplorer: Malware sometimes disables Protected Mode in Internet Zone [ https://blog.avast.com/2013/08/12/your-documents-are-corrupted-from-image-to-an-information-stealing-trojan/ ]  -->
+                <TargetObject condition="end with">\3\1809</TargetObject>
+                <!-- Microsoft:InternetExplorer: Malware sometimes disables Pop-up Blocker in Internet Zone [ https://support.microsoft.com/en-us/help/182569/internet-explorer-security-zones-registry-entries-for-advanced-users ]  -->
+                <!-- Magic registry keys -->
+                <TargetObject condition="begin with">HKLM\Software\Classes\CLSID\{AB8902B4-09CA-4BB6-B78D-A8F59079A8D5}\</TargetObject>
+                <!-- Windows: Thumbnail cache autostart [ http://blog.trendmicro.com/trendlabs-security-intelligence/poweliks-levels-up-with-new-autostart-mechanism/ ]  -->
+                <TargetObject condition="begin with">HKLM\Software\Classes\WOW6432Node\CLSID\{AB8902B4-09CA-4BB6-B78D-A8F59079A8D5}\</TargetObject>
+                <!-- Windows: Thumbnail cache autostart [ http://blog.trendmicro.com/trendlabs-security-intelligence/poweliks-levels-up-with-new-autostart-mechanism/ ]  -->
+                <TargetObject condition="begin with">HKLM\Software\Classes\CLSID\{083863F1-70DE-11d0-BD40-00A0C911CE86}\</TargetObject>
+                <!-- Windows: DirectX instances -->
+                <TargetObject condition="begin with">HKLM\Software\Classes\WOW6432Node\CLSID\{083863F1-70DE-11d0-BD40-00A0C911CE86}\</TargetObject>
+                <!-- Windows: DirectX instances -->
+                <!-- Install/Run artifacts -->
+                <TargetObject condition="end with">\UrlUpdateInfo</TargetObject>
+                <!-- Microsoft:ClickOnce: Source URL is stored in this value [ https://subt0x10.blogspot.com/2016/12/mimikatz-delivery-via-clickonce-with.html ]  -->
+                <TargetObject condition="end with">\InstallSource</TargetObject>
+                <!-- Windows: Source folder for certain program and component installations -->
+                <TargetObject name="Alert,Sysinternals Tool Used" condition="end with">\EulaAccepted</TargetObject>
+                <!-- Sysinternals tool launched. Lots of useful abilities for attackers  -->
+                <!-- Antivirus tampering -->
+                <TargetObject name="T1089,Tamper-Defender" condition="end with">\DisableAntiSpyware</TargetObject>
+                <!-- Windows:Defender: State modified via registry -->
+                <TargetObject name="T1089,Tamper-Defender" condition="end with">\DisableAntiVirus</TargetObject>
+                <!-- Windows:Defender: State modified via registry -->
+                <TargetObject name="T1089,Tamper-Defender" condition="end with">\SpynetReporting</TargetObject>
+                <!-- Windows:Defender: State modified via registry -->
+                <TargetObject name="T1089,Tamper-Defender" condition="end with">DisableRealtimeMonitoring</TargetObject>
+                <!-- Windows:Defender: State modified via registry -->
+                <TargetObject name="T1089,Tamper-Defender" condition="end with">\SubmitSamplesConsent</TargetObject>
+                <!-- Windows:Defender: State modified via registry -->
+                <TargetObject name="T1562,Tamper-Defender" condition="begin with">HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Exclusions\</TargetObject>
+                <!-- Windows:Defender: Exclusions in policy key -->
+                <!-- Windows UAC tampering -->
+                <TargetObject name="T1088" condition="end with">HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System\EnableLUA</TargetObject>
+                <!-- Detect: UAC Tampering | Credit @ion-storm  -->
+                <TargetObject name="T1088" condition="end with">HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System\LocalAccountTokenFilterPolicy</TargetObject>
+                <!-- Detect: UAC Tampering | Credit @ion-storm  -->
+                <!-- Microsoft Security Center tampering | Credit @ion-storm  -->
+                <TargetObject name="T1089,Tamper-SecCenter" condition="end with">HKLM\Software\Microsoft\Security Center\</TargetObject>
+                <!--  [ https://attack.mitre.org/wiki/Technique/T1089 ]  -->
+                <TargetObject name="T1089,Tamper-SecCenter" condition="end with">SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer\HideSCAHealth</TargetObject>
+                <!-- Windows:Security Center: Malware sometimes disables [ https://blog.avast.com/2013/08/12/your-documents-are-corrupted-from-image-to-an-information-stealing-trojan/ ]  -->
+                <!-- Windows application compatibility -->
+                <TargetObject name="T1138,AppCompatShim" condition="begin with">HKLM\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Custom</TargetObject>
+                <!-- Windows: AppCompat [ https://www.fireeye.com/blog/threat-research/2017/05/fin7-shim-databases-persistence.html ]  -->
+                <TargetObject name="T1138,AppCompatShim" condition="begin with">HKLM\Software\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\InstalledSDB</TargetObject>
+                <!-- Windows: AppCompat [ https://attack.mitre.org/wiki/Technique/T1138 ]  -->
+                <TargetObject condition="contains">VirtualStore</TargetObject>
+                <!-- Windows: Registry virtualization, something's wrong if it's in use [ https://msdn.microsoft.com/en-us/library/windows/desktop/aa965884(v=vs.85).aspx ]  -->
+                <!-- Windows internals integrity monitoring -->
+                <TargetObject name="T1183,IFEO" condition="begin with">HKLM\Software\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\</TargetObject>
+                <!-- Windows: Malware likes changing IFEO, like adding Debugger to disable antivirus EXE -->
+                <TargetObject condition="begin with">HKLM\Software\Microsoft\Windows\CurrentVersion\WINEVT\</TargetObject>
+                <!-- Windows: Event log system integrity and ACLs -->
+                <TargetObject name="Tamper-Safemode" condition="begin with">HKLM\SYSTEM\CurrentControlSet\Control\Safeboot\</TargetObject>
+                <!-- Windows: Services approved to load in safe mode. Almost nothing should ever modify this. -->
+                <TargetObject name="Tamper-Winlogon" condition="begin with">HKLM\SYSTEM\CurrentControlSet\Control\Winlogon\</TargetObject>
+                <!-- Windows: Providers notified by WinLogon -->
+                <TargetObject name="Context,DeviceConnectedOrUpdated" condition="end with">\FriendlyName</TargetObject>
+                <!-- Windows: New devices connected and remembered -->
+                <TargetObject name="Context,MsiInstallerStarted" condition="is">HKLM\Software\Microsoft\Windows\CurrentVersion\Installer\InProgress\(Default)</TargetObject>
+                <!-- Windows: See when WindowsInstaller is engaged, useful for timeline matching with other events -->
+                <TargetObject name="Tamper-Tracing" condition="begin with">HKLM\Software\Microsoft\Tracing\RASAPI32</TargetObject>
+                <!-- Windows: Malware sometimes disables tracing to obfuscate tracks -->
+                <TargetObject name="Context,ProcessAccessedPrivateResource" condition="begin with">HKLM\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\</TargetObject>
+                <!--  Windows: Win10 tracks when and what process uses webcam/microphone/location etc [ https://medium.com/@7a616368/can-you-track-processes-accessing-the-camera-and-microphone-7e6885b37072 ]  -->
+                <TargetObject condition="contains">\Keyboard Layout\Preload</TargetObject>
+                <!-- Microsoft:Windows: Keyboard layout loaded into user session [ https://renenyffenegger.ch/notes/Windows/registry/tree/HKEY_CURRENT_USER/Keyboard-Layout/Preload/index ] | Credit @cyb3rops  -->
+                <TargetObject condition="contains">\Keyboard Layout\Substitutes</TargetObject>
+                <!-- Microsoft:Windows: Keyboard layout loaded into user session [ https://renenyffenegger.ch/notes/Windows/registry/tree/HKEY_CURRENT_USER/Keyboard-Layout/Preload/index ] | Credit @cyb3rops  -->
+                <!-- Windows inventory events -->
+                <TargetObject name="InvDB-Path" condition="end with">\LowerCaseLongPath</TargetObject>
+                <!--  [ https://binaryforay.blogspot.com/2017/10/amcache-still-rules-everything-around.html ]  -->
+                <TargetObject name="InvDB-Pub" condition="end with">\Publisher</TargetObject>
+                <!--  [ https://binaryforay.blogspot.com/2017/10/amcache-still-rules-everything-around.html ]  -->
+                <TargetObject name="InvDB-Ver" condition="end with">\BinProductVersion</TargetObject>
+                <!--  [ https://docs.microsoft.com/en-us/windows/privacy/basic-level-windows-diagnostic-events-and-fields-1709 ]  -->
+                <TargetObject name="InvDB-DriverVer" condition="end with">\DriverVersion</TargetObject>
+                <!--  [ https://df-stream.com/2015/02/leveraging-devicecontainers-key/ ]  -->
+                <TargetObject name="InvDB-DriverVer" condition="end with">\DriverVerVersion</TargetObject>
+                <!--  [ https://df-stream.com/2015/02/leveraging-devicecontainers-key/ ]  -->
+                <TargetObject name="InvDB-CompileTimeClaim" condition="end with">\LinkDate</TargetObject>
+                <!--  Compile time of EXE, may not be reliable [ https://en.wikipedia.org/wiki/Link_time ]  -->
+                <TargetObject name="InvDB" condition="contains">Compatibility Assistant\Store\</TargetObject>
+                <!--  Inventory  -->
+                <!-- Suspicious sources -->
+                <Image name="Suspicious,ImageBeginWithBackslash" condition="end with">regedit.exe</Image>
+                <!-- Users and helpdesk staff making system modifications  -->
+                <Image name="Suspicious,ImageBeginWithBackslash" condition="begin with">\</Image>
+                <!-- Devices and VSC shouldn't be executing changes | Credit: @SBousseaden @ionstorm @neu5ron @PerchedSystems [ https://twitter.com/SwiftOnSecurity/status/1133167323991486464 ]  -->
+            </RegistryEvent>
+        </RuleGroup>
+
+        <RuleGroup name="" groupRelation="or">
+            <RegistryEvent onmatch="exclude">
+                <!-- COMMENT:	Remove low-information noise. Often these hide a procress recreating an empty key and do not hide the values created subsequently. -->
+                <!-- NOTE:	A lot of noise can be removed by excluding CreateKey events, which are largely innocuous -->
+                <TargetObject condition="contains">\{CAFEEFAC-</TargetObject>
+                <EventType condition="is">CreateKey</EventType>
+                <TargetObject condition="begin with">HKLM\COMPONENTS</TargetObject>
+                <!-- Inventory noise -->
+                <TargetObject condition="begin with">HKLM\Software\Microsoft\Windows\CurrentVersion\AppModel\StateRepository\Cache</TargetObject>
+                <!-- Misc -->
+                <TargetObject condition="end with">Toolbar\WebBrowser</TargetObject>
+                <!-- Microsoft:IE: Extraneous activity -->
+                <TargetObject condition="end with">Browser\ITBar7Height</TargetObject>
+                <!-- Microsoft:IE: Extraneous activity, covers ShellBrowser and WebBrowser -->
+                <TargetObject condition="end with">Browser\ITBar7Layout</TargetObject>
+                <!-- Microsoft:IE: Extraneous activity -->
+                <TargetObject condition="end with">Internet Explorer\Toolbar\Locked</TargetObject>
+                <!-- Windows:Explorer: Extraneous activity -->
+                <TargetObject condition="end with">Toolbar\WebBrowser\{47833539-D0C5-4125-9FA8-0819E2EAAC93}</TargetObject>
+                <!-- Windows:Explorer: Extraneous activity -->
+                <TargetObject condition="end with">}\PreviousPolicyAreas</TargetObject>
+                <!-- Windows: Remove noise from \Winlogon\GPExtensions by svchost.exe -->
+                <TargetObject condition="contains">\Control\WMI\Autologger\</TargetObject>
+                <!-- Windows: Remove noise from monitoring "\Start" -->
+                <TargetObject condition="end with">HKLM\SYSTEM\CurrentControlSet\Services\UsoSvc\Start</TargetObject>
+                <!-- Windows: Remove noise from monitoring "\Start" -->
+                <TargetObject condition="end with">\Lsa\OfflineJoin\CurrentValue</TargetObject>
+                <!-- Windows: Sensitive value during domain join -->
+                <TargetObject condition="begin with">HKLM\Software\Microsoft\Windows\CurrentVersion\Installer\UserData\S-1-5-18\</TargetObject>
+                <!-- Windows: Remove noise monitoring installations run as system -->
+                <TargetObject condition="contains">_Classes\AppX</TargetObject>
+                <!-- Windows: Remove noise monitoring "Shell\open\command" -->
+                <!-- Win8+ -->
+                <TargetObject condition="begin with">HKLM\Software\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\</TargetObject>
+                <!-- Windows: SvcHost Noise -->
+                <!-- Bootup Control noise -->
+                <TargetObject condition="end with">HKLM\SYSTEM\CurrentControlSet\Control\Lsa\LsaPid</TargetObject>
+                <!-- Windows:lsass.exe: Boot noise -->
+                <TargetObject condition="end with">HKLM\SYSTEM\CurrentControlSet\Control\Lsa\SspiCache</TargetObject>
+                <!-- Windows:lsass.exe: Boot noise -->
+                <!-- Win8+ -->
+                <TargetObject condition="end with">HKLM\SYSTEM\CurrentControlSet\Control\Lsa\Kerberos\Domains</TargetObject>
+                <!-- Windows:lsass.exe: Boot noise -->
+                <!-- Win8+ -->
+                <!-- Services startup settings noise, some low-risk services routinely change it and this can be ignored -->
+                <TargetObject condition="end with">\Services\BITS\Start</TargetObject>
+                <!-- Windows: Remove noise from monitoring "\Start" -->
+                <TargetObject condition="end with">\services\clr_optimization_v2.0.50727_32\Start</TargetObject>
+                <!-- Microsoft:dotNet: Windows 7 -->
+                <TargetObject condition="end with">\services\clr_optimization_v2.0.50727_64\Start</TargetObject>
+                <!-- Microsoft:dotNet: Windows 7 -->
+                <TargetObject condition="end with">\services\clr_optimization_v4.0.30319_32\Start</TargetObject>
+                <!-- Microsoft:dotNet: Windows 10 -->
+                <TargetObject condition="end with">\services\clr_optimization_v4.0.30319_64\Start</TargetObject>
+                <!-- Microsoft:dotNet: Windows 10 -->
+                <TargetObject condition="end with">\services\deviceAssociationService\Start</TargetObject>
+                <!-- Windows: Remove noise from monitoring "\Start" -->
+                <TargetObject condition="end with">\services\fhsvc\Start</TargetObject>
+                <!-- Windows: File History Service -->
+                <TargetObject condition="end with">\services\nal\Start</TargetObject>
+                <!-- Intel: Network adapter diagnostic driver -->
+                <TargetObject condition="end with">\services\trustedInstaller\Start</TargetObject>
+                <!-- Windows: Remove noise from monitoring "\Start" -->
+                <TargetObject condition="end with">\services\tunnel\Start</TargetObject>
+                <!-- Windows: Remove noise from monitoring "\Start" -->
+                <TargetObject condition="end with">\services\usoSvc\Start</TargetObject>
+                <!-- Windows: Remove noise from monitoring "\Start" -->
+                <!-- FileExts noise filtering -->
+                <TargetObject condition="end with">\UserChoice\ProgId</TargetObject>
+                <!-- Windows: Remove noise from monitoring "FileExts" -->
+                <!-- Win8+ -->
+                <TargetObject condition="end with">\UserChoice\Hash</TargetObject>
+                <!-- Windows: Remove noise from monitoring "FileExts" -->
+                <!-- Win8+ -->
+                <TargetObject condition="end with">\OpenWithList\MRUList</TargetObject>
+                <!-- Windows: Remove noise from monitoring "FileExts" -->
+                <TargetObject condition="contains">Shell Extentions\Cached</TargetObject>
+                <!-- Windows: Remove noise generated by explorer.exe on monitored ShellCached binary keys -->
+                <!-- Win8+ -->
+                <!-- Group Policy noise -->
+                <TargetObject condition="end with">HKLM\System\CurrentControlSet\Control\Lsa\Audit\SpecialGroups</TargetObject>
+                <!-- Windows: Routinely set through Group Policy, not especially important to log -->
+                <TargetObject condition="end with">SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Startup\0\PSScriptOrder</TargetObject>
+                <!-- Windows:Group Policy: Noise below the actual key while building -->
+                <TargetObject condition="end with">SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Startup\0\SOM-ID</TargetObject>
+                <!-- Windows:Group Policy: Noise below the actual key while building -->
+                <TargetObject condition="end with">SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Startup\0\GPO-ID</TargetObject>
+                <!-- Windows:Group Policy: Noise below the actual key while building -->
+                <TargetObject condition="end with">SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Startup\0\0\IsPowershell</TargetObject>
+                <!-- Windows:Group Policy: Noise below the actual key while building -->
+                <TargetObject condition="end with">SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Startup\0\0\ExecTime</TargetObject>
+                <!-- Windows:Group Policy: Noise below the actual key while building -->
+                <TargetObject condition="end with">SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Shutdown\0\PSScriptOrder</TargetObject>
+                <!-- Windows:Group Policy: Noise below the actual key while building -->
+                <TargetObject condition="end with">SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Shutdown\0\SOM-ID</TargetObject>
+                <!-- Windows:Group Policy: Noise below the actual key while building -->
+                <TargetObject condition="end with">SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Shutdown\0\GPO-ID</TargetObject>
+                <!-- Windows:Group Policy: Noise below the actual key while building -->
+                <TargetObject condition="end with">SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Shutdown\0\0\IsPowershell</TargetObject>
+                <!-- Windows:Group Policy: Noise below the actual key while building -->
+                <TargetObject condition="end with">SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts\Shutdown\0\0\ExecTime</TargetObject>
+                <!-- Windows:Group Policy: Noise below the actual key while building -->
+                <TargetObject condition="contains">\safer\codeidentifiers\0\HASHES\{</TargetObject>
+                <!-- Windows: Software Restriction Policies. Can be used to disable security tools, but very noisy to monitor if you use it -->
+                <!-- SECTION: Office C2R -->
+                <TargetObject condition="contains">VirtualStore\MACHINE\SOFTWARE\Microsoft\Office\ClickToRun\</TargetObject>
+                <!-- Microsoft: SearchProtocolHost writes to OfficeC2R registry for Outlook, seemingly regarding mail indexing -->
+                <TargetObject condition="begin with">HKLM\SOFTWARE\Microsoft\Office\ClickToRun\</TargetObject>
+                <!-- Microsoft: Virtual registry for Office -->
+                <!-- SECTION: 3rd party -->
+                <Image condition="is">C:\Program Files\WIDCOMM\Bluetooth Software\btwdins.exe</Image>
+                <!-- Constantly writes to HKLM -->
+                <TargetObject condition="begin with">HKCR\VLC.</TargetObject>
+                <!-- VLC update noise -->
+                <TargetObject condition="begin with">HKCR\iTunes.</TargetObject>
+                <!-- Apple: iTunes update noise -->
+                <!-- WINEVT publishers noise -->
+                <TargetObject condition="is">HKLM\Software\Microsoft\Windows\CurrentVersion\WINEVT\Publishers\{945a8954-c147-4acd-923f-40c45405a658}</TargetObject>
+                <!-- Windows update -->
+            </RegistryEvent>
+        </RuleGroup>
+
+		<!-- ============================
+		   NAMED PIPE CREATION (Event ID 17)
+		   Purpose: Detect potential malware communication channels or persistence mechanisms.
+		   Filtering: Focus on pipes in user or temp directories which are unusual for system processes.
+		============================ -->
+		<RuleGroup name="" groupRelation="or">
+			<PipeEvent onmatch="include">
+				<!-- Remote Command Execution Tools -->
+				<PipeName condition="contains any">paexec;remcom;csexec</PipeName>
+				<!-- Password or Credential Dumpers -->
+				<PipeName condition="contains any">\lsadump;\cachedump;\wceservicepipe</PipeName>
+				<!-- Malware -->
+				<PipeName condition="contains any">\isapi_http;\isapi_dg;\isapi_dg2;\sdlrpc;\ahexec;\winsession;\lsassw;\46a676ab7f179e511e30dd2dc41bd388;\9f81f59bc58452127884ce513865ed20;\e710f28d59aa529d6792ca6ff0ca1b34;\rpchlp_3;\NamePipe_MoreWindows;\pcheap_reuse;\gruntsvc;\583da945-62af-10e8-4902-a8f205c72b2e;\bizkaz;\svcctl;\Posh;\jaccdpqnvbrrxlaf;\csexecsvc</PipeName>
+				<PipeName condition="contains any">\atctl;\userpipe;\iehelper;\sdlrpc;\comnap</PipeName>
+				<!-- Cobalt Strike Pipe Names -->
+				<PipeName condition="contains all">MSSE-;-server</PipeName>
+				<PipeName condition="begin with">\postex_</PipeName>
+				<PipeName condition="begin with">\postex_ssh_</PipeName>
+				<PipeName condition="begin with">\status_</PipeName>
+				<PipeName condition="begin with">\msagent_</PipeName>
+			</PipeEvent>  
+		</RuleGroup>
+	</EventFiltering>
+</Sysmon>

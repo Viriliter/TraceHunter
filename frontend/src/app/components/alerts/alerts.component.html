@@ -1,0 +1,212 @@
+<div class="alerts-page">
+  <div class="page-header">
+    <div>
+      <h2>Alert Management</h2>
+      <p class="subtitle">Monitor and manage security alerts</p>
+    </div>
+    <div class="header-actions">
+      <select class="filter-select" [(ngModel)]="severityFilter" (change)="applyFilters()">
+        <option value="">All Severities</option>
+        <option value="critical">Critical</option>
+        <option value="high">High</option>
+        <option value="medium">Medium</option>
+        <option value="low">Low</option>
+        <option value="info">Info</option>
+      </select>
+
+      <button class="btn btn-primary" (click)="clearAlerts()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+            d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+        </svg>
+        Clear All
+      </button>
+
+      <button class="btn btn-secondary" (click)="exportAllAlerts()" title="Export all alerts as CSV">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+            d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+        </svg>
+        Export All
+      </button>
+    </div>
+  </div>
+
+  <!-- Alert Statistics -->
+  <div class="alert-stats">
+    <div class="stat-item">
+      <span class="stat-label">Total</span>
+      <span class="stat-value">{{ alerts.length }}</span>
+    </div>
+    <div class="stat-item critical">
+      <span class="stat-label">Critical</span>
+      <span class="stat-value">{{ getCountBySeverity('critical') }}</span>
+    </div>
+    <div class="stat-item high">
+      <span class="stat-label">High</span>
+      <span class="stat-value">{{ getCountBySeverity('high') }}</span>
+    </div>
+    <div class="stat-item medium">
+      <span class="stat-label">Medium</span>
+      <span class="stat-value">{{ getCountBySeverity('medium') }}</span>
+    </div>
+    <div class="stat-item low">
+      <span class="stat-label">Low</span>
+      <span class="stat-value">{{ getCountBySeverity('low') }}</span>
+    </div>
+  </div>
+
+  <!-- Alerts Table -->
+  <div class="alerts-table-container">
+    <table class="alerts-table">
+      <thead>
+        <tr>
+          <th>Severity</th>
+          <th>Type</th>
+          <th>Message</th>
+          <th>Source</th>
+          <th>Time</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (alert of filteredAlerts; track trackByAlert($index, alert)) {
+          <tr class="alert-row">
+            <td>
+              <span class="badge" [ngClass]="'badge-' + alert.severity">
+                {{ alert.severity }}
+              </span>
+            </td>
+            <td>{{ alert.type }}</td>
+            <td class="alert-message-cell">
+              <div class="message-text">{{ alert.message }}</div>
+              @if (alert.details) {
+                <div class="alert-details">
+                </div>
+              }
+            </td>
+            <td>{{ alert.source }}</td>
+            <td>{{ formatTime(alert.timestamp) }}</td>
+            <td>
+              <div class="actions-group">
+                <button class="action-btn primary" (click)="viewDetails(alert)" title="View Details">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                      d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                      d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                  </svg>
+                </button>
+                <button class="action-btn success" (click)="dismissAlert(alert)" title="Dismiss Alert">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                      d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                </button>
+                @if (alert.severity !== 'info') {
+                  <button class="action-btn warning" (click)="quarantineProcess(alert)" title="Quarantine Process">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                        d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                    </svg>
+                  </button>
+                  <button class="action-btn danger" (click)="terminateProcess(alert)" title="Terminate Process">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                        d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                  </button>
+                }
+              </div>
+            </td>
+          </tr>
+        }
+        @if (filteredAlerts.length === 0) {
+          <tr>
+            <td colspan="6" class="no-data">
+              <div class="no-data-content">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                    d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+                <p>No alerts to display</p>
+              </div>
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Alert Detail Modal -->
+  @if (selectedAlert) {
+    <div class="modal" (click)="closeModal()">
+      <div class="modal-content" (click)="$event.stopPropagation()">
+        <div class="modal-header">
+          <h3>Alert Details</h3>
+          <button class="close-btn" (click)="closeModal()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+        <div class="modal-body">
+          <div class="detail-row">
+            <span class="detail-label">ID:</span>
+            <span class="detail-value">{{ selectedAlert.id }}</span>
+          </div>
+          <div class="detail-row">
+            <span class="detail-label">Severity:</span>
+            <span class="badge" [ngClass]="'badge-' + selectedAlert.severity">
+              {{ selectedAlert.severity }}
+            </span>
+          </div>
+          <div class="detail-row">
+            <span class="detail-label">Type:</span>
+            <span class="detail-value">{{ selectedAlert.type }}</span>
+          </div>
+          <div class="detail-row">
+            <span class="detail-label">Timestamp:</span>
+            <span class="detail-value">{{ selectedAlert.timestamp }}</span>
+          </div>
+          <div class="detail-row">
+            <span class="detail-label">Source:</span>
+            <span class="detail-value">{{ selectedAlert.source }}</span>
+          </div>
+          <div class="detail-row">
+            <span class="detail-label">Process Name:</span>
+            <span class="detail-value">{{ selectedAlert.process_name }}</span>
+          </div>
+          <div class="detail-row">
+            <span class="detail-label">Process ID (PID):</span>
+            <span class="detail-value">{{ selectedAlert.process_id }}</span>
+          </div>
+          <div class="detail-row">
+            <span class="detail-label">Process Path:</span>
+            <span class="detail-value process-path">{{ selectedAlert.process_path }}</span>
+          </div>
+
+          <div class="detail-row full-width">
+            <span class="detail-label">Message:</span>
+            <span class="detail-value">{{ selectedAlert.message }}</span>
+          </div>
+          @if (selectedAlert.details) {
+            <div class="detail-row full-width">
+              <span class="detail-label">Additional Details:</span>
+              <pre class="detail-value">{{ selectedAlert.details | json }}</pre>
+            </div>
+          }
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" (click)="exportAlert(selectedAlert)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+            </svg>
+            Export Alert
+          </button>
+        </div>
+      </div>
+    </div>
+  }
+</div>

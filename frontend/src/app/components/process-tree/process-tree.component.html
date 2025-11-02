@@ -1,0 +1,169 @@
+<div class="process-tree-container">
+  <div class="header">
+    <h2>Process Tree Visualization</h2>
+    <div class="header-actions">
+      <button class="btn btn-primary" (click)="loadProcessTree()" [disabled]="loading">
+        <i class="fas fa-sync-alt" [class.fa-spin]="loading"></i>
+        Refresh
+      </button>
+      <button class="btn" [class.btn-success]="autoRefresh" (click)="toggleAutoRefresh()">
+        <i class="fas fa-clock"></i>
+        Auto Refresh {{ autoRefresh ? 'ON' : 'OFF' }}
+      </button>
+      <button class="btn btn-secondary" (click)="exportJson()" [disabled]="!processTreeData">
+        <i class="fas fa-download"></i>
+        Export JSON
+      </button>
+    </div>
+  </div>
+
+  <!-- Statistics Panel -->
+  <div class="statistics-panel" *ngIf="processTreeData">
+    <div class="stat-card">
+      <div class="stat-value">{{ processTreeData.statistics.total_processes }}</div>
+      <div class="stat-label">Total Processes</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-value">{{ processTreeData.statistics.root_processes }}</div>
+      <div class="stat-label">Root Processes</div>
+    </div>
+    <div class="stat-card threat-critical">
+      <div class="stat-value">{{ processTreeData.statistics.threat_distribution.Critical }}</div>
+      <div class="stat-label">Critical</div>
+    </div>
+    <div class="stat-card threat-high">
+      <div class="stat-value">{{ processTreeData.statistics.threat_distribution.High }}</div>
+      <div class="stat-label">High</div>
+    </div>
+    <div class="stat-card threat-medium">
+      <div class="stat-value">{{ processTreeData.statistics.threat_distribution.Medium }}</div>
+      <div class="stat-label">Medium</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-value">{{ processTreeData.statistics.orphaned_processes }}</div>
+      <div class="stat-label">Orphaned</div>
+    </div>
+  </div>
+
+  <!-- Filters -->
+  <div class="filters-panel">
+    <div class="filter-group">
+      <label>
+        <input type="checkbox" [(ngModel)]="showInactive" (change)="onFilterChange()">
+        Show Inactive Processes
+      </label>
+      <label>
+        <input type="checkbox" [(ngModel)]="showSystemHelpers" (change)="onFilterChange()">
+        Show System Helpers
+      </label>
+    </div>
+    <div class="filter-group">
+      <label for="threat-filter">Min Threat Level:</label>
+      <select id="threat-filter" [(ngModel)]="minThreatLevel" (change)="onFilterChange()">
+        <option value="Low">Low</option>
+        <option value="Medium">Medium</option>
+        <option value="High">High</option>
+        <option value="Critical">Critical</option>
+      </select>
+    </div>
+    <div class="filter-group">
+      <input
+        type="text"
+        placeholder="Search by name, PID, or path..."
+        [(ngModel)]="searchQuery"
+        (input)="onFilterChange()"
+        class="search-input"
+      >
+    </div>
+  </div>
+
+  <!-- Loading State -->
+  <div class="loading-state" *ngIf="loading && !processTreeData">
+    <i class="fas fa-spinner fa-spin"></i>
+    <p>Loading process tree...</p>
+  </div>
+
+  <!-- Error State -->
+  <div class="error-state" *ngIf="error">
+    <i class="fas fa-exclamation-triangle"></i>
+    <p>{{ error }}</p>
+    <button class="btn btn-primary" (click)="loadProcessTree()">Retry</button>
+  </div>
+
+  <!-- Process Tree Display -->
+  <div class="tree-display" *ngIf="processTreeData && !loading">
+    <div class="tree-header">
+      <span class="last-update">Last updated: {{ formatDate(processTreeData.metadata.timestamp) }}</span>
+      <span class="process-count">Showing {{ flattenedTree.length }} processes</span>
+    </div>
+
+    <div class="tree-content">
+      <div class="tree-node" *ngFor="let node of flattenedTree" [class.inactive]="!node.process.is_active">
+        <div class="node-line">
+          <span class="tree-prefix">{{ node.prefix }}</span>
+          <span class="tree-connector">{{ node.isLast ? '└──' : '├──' }}</span>
+          <span class="process-info">
+            <span class="process-name" [class]="getThreatClass(node.process.threat_assessment.threat_level)">
+              {{ node.process.name }}
+            </span>
+            <span class="process-pid">(PID: {{ node.process.pid }})</span>
+            <span class="process-status" [class.active]="node.process.is_active">
+              [{{ node.process.is_active ? 'ACTIVE' : 'INACTIVE' }}]
+            </span>
+            <span class="threat-badge" [class]="getThreatClass(node.process.threat_assessment.threat_level)">
+              {{ node.process.threat_assessment.threat_level }}
+            </span>
+            <span class="score-badge">
+              Score: {{ node.process.threat_assessment.suspicion_score.toFixed(2) }}
+            </span>
+          </span>
+        </div>
+
+        <!-- Expandable Details -->
+        <div class="node-details" *ngIf="node.process.threat_assessment.suspicion_score > 30">
+          <div class="detail-row" *ngIf="node.process.statistics.files_created > 0">
+            <i class="fas fa-file-medical"></i>
+            Files Created: {{ node.process.statistics.files_created }}
+          </div>
+          <div class="detail-row" *ngIf="node.process.statistics.files_deleted > 0">
+            <i class="fas fa-file-excel"></i>
+            Files Deleted: {{ node.process.statistics.files_deleted }}
+          </div>
+          <div class="detail-row" *ngIf="node.process.statistics.high_entropy_files > 0">
+            <i class="fas fa-lock"></i>
+            High Entropy Files: {{ node.process.statistics.high_entropy_files }}
+          </div>
+          <div class="detail-row" *ngIf="node.process.behavioral_flags.has_shadow_copy_deletion">
+            <i class="fas fa-exclamation-triangle"></i>
+            Shadow Copy Deletion Detected
+          </div>
+          <div class="detail-row" *ngIf="node.process.behavioral_flags.has_elevated_privileges">
+            <i class="fas fa-shield-alt"></i>
+            Elevated Privileges
+          </div>
+          <div class="detail-row" *ngIf="node.process.process_details.command_line">
+            <i class="fas fa-terminal"></i>
+            CMD: {{ node.process.process_details.command_line }}
+          </div>
+          <div class="detail-row" *ngIf="node.process.threat_assessment.matched_rules.length > 0">
+            <i class="fas fa-gavel"></i>
+            Matched Rules:
+            <span *ngFor="let rule of node.process.threat_assessment.matched_rules" class="rule-badge">
+              {{ rule.rule_name }}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Empty State -->
+    <div class="empty-state" *ngIf="flattenedTree.length === 0">
+      <i class="fas fa-filter"></i>
+      <p>No processes match the current filters</p>
+      <button class="btn btn-secondary" (click)="showInactive = true; showSystemHelpers = true; minThreatLevel = 'Low'; searchQuery = ''; onFilterChange()">
+        Clear Filters
+      </button>
+    </div>
+  </div>
+</div>
+

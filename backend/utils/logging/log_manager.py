@@ -12,31 +12,44 @@ from .log_record import LogRecord
 from .handlers import LogHandler, ConsoleHandler, FileHandler
 
 class LogManager:
-    _instance: Optional['LogManager'] = None
-    _lock = threading.RLock()
+    __instance: Optional['LogManager'] = None
+    __lock = threading.RLock()
 
-    def __init__(self, level: LogLevel = LogLevel.INFO) -> None:
-        self._level: LogLevel = level
-        self._handlers: List[LogHandler] = [ConsoleHandler()]
-        self._hlock = threading.RLock()
+    def __new__(cls):
+        if cls.__instance is None:
+            with cls.__lock:
+                if cls.__instance is None:
+                    cls.__instance = super(LogManager, cls).__new__(cls)
+                    cls.__instance._initialized = False
+        return cls.__instance
+
+    def __init__(self, level_filter: int = 0) -> None:
+        if getattr(self, "_initialized", False):
+            return  # Prevent re-initialization
+
+        self._level_filter: int = level_filter
+        self._handlers: List[LogHandler] = [ConsoleHandler()]  # Default to console handler
+
+        self._initialized = True  # Mark as initialized
 
     @classmethod
     def get(cls) -> 'LogManager':
-        if cls._instance is None:
-            with cls._lock:
-                if cls._instance is None:
-                    cls._instance = LogManager()
-        return cls._instance
+        """
+        Get the singleton instance of LogManager.
+        Returns:
+            The singleton LogManager instance
+        """
+        return cls()
 
-    def set_level(self, level: LogLevel) -> None:
-        self._level = level
+    def set_level(self, level: int) -> None:
+        self._level_filter = level
 
     def add_handler(self, handler: LogHandler) -> None:
-        with self._hlock:
+        with self.__lock:
             self._handlers.append(handler)
 
     def clear_handlers(self) -> None:
-        with self._hlock:
+        with self.__lock:
             self._handlers.clear()
 
     def _log(
@@ -48,7 +61,8 @@ class LogManager:
         file: Optional[str] = None,
         line: Optional[int] = None,
     ) -> None:
-        if level.value < self._level.value:
+        # Filter out messages below the current level (exclusive)
+        if level.value < self._level_filter:
             return
 
         # Auto-detect source/file/line if not provided
@@ -77,7 +91,7 @@ class LogManager:
             thread_id=thread_id
         )
 
-        with self._hlock:
+        with self.__lock:
             for h in list(self._handlers):
                 try:
                     h.emit(record)
@@ -99,3 +113,9 @@ class LogManager:
 
     def critical(self, msg: str, **kw) -> None:
         self._log(LogLevel.CRITICAL, msg, **kw)
+
+    def exception(self, msg: str, **kw) -> None:
+        self._log(LogLevel.EXCEPTION, msg, **kw)
+
+    def trace(self, msg: str, **kw) -> None:
+        self._log(LogLevel.TRACE, msg, **kw)
