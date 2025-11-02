@@ -18,7 +18,7 @@ from backend.core.base_task import BaseTask
 from backend.core.channel import Channel
 from backend.core.event import Event, EventType, create_alert_event
 from backend.utils.logging import LogManager
-
+from backend.utils.utility import  resolve_ppid
 
 class RuleConfidence(Enum):
     """Confidence levels for detection rules"""
@@ -621,6 +621,10 @@ class DetectionEngine(BaseTask):
         # Periodic task reference
         self._tree_print_task: Optional[asyncio.Task] = None
 
+    # ============================================================================
+    # INITIALIZATION & CONFIGURATION
+    # ============================================================================
+
     def _initialize_detection_rules(self) -> Dict[str, DetectionRule]:
         """Initialize all detection rules based on OVERVIEW.md specification"""
         rules = {}
@@ -741,6 +745,10 @@ class DetectionEngine(BaseTask):
 
         return rules
 
+    # ============================================================================
+    # MAIN EVENT LOOP & PROCESSING
+    # ============================================================================
+
     async def _run_impl(self) -> None:
         """Main loop: process monitor events and perform detection"""
         LogManager.get().info("Detection Engine started and listening for monitor events...", source=self.task_name)
@@ -777,7 +785,7 @@ class DetectionEngine(BaseTask):
                 return
 
             # Ensure process is tracked in tree
-            ppid = self._resolve_ppid(process_id)
+            ppid = resolve_ppid(process_id)
             process_node = self.process_tree.add_process(
                 pid=process_id,
                 ppid=ppid,
@@ -806,6 +814,10 @@ class DetectionEngine(BaseTask):
 
         except Exception as e:
             LogManager.get().error(f"Error processing event: {e}", source=self.task_name)
+
+    # ============================================================================
+    # EVENT HANDLERS (by event type)
+    # ============================================================================
 
     async def _handle_filesystem_event(self, process_node: ProcessNode, activity: str, details: dict, event: Event) -> None:
         """Handle filesystem monitoring events"""
@@ -1000,6 +1012,10 @@ class DetectionEngine(BaseTask):
                     f"Reasons: {', '.join(suspicion_indicators['reasons'])} (Score: +{suspicion_weight})",
                     source=self.task_name
                 )
+
+    # ============================================================================
+    # MODULE SUSPICION ANALYSIS
+    # ============================================================================
 
     def _analyze_module_suspicion(
         self,
@@ -1215,6 +1231,10 @@ class DetectionEngine(BaseTask):
             "reasons": reasons
         }
 
+    # ============================================================================
+    # CORRELATION RULES & DETECTION
+    # ============================================================================
+
     async def _apply_correlation_rules(self, process_node: ProcessNode) -> None:
         """Apply all correlation rules to detect ransomware patterns"""
         now = datetime.now()
@@ -1296,7 +1316,11 @@ class DetectionEngine(BaseTask):
                 'high_risk_score': True
             })
 
-    # Rule checking methods
+    # ============================================================================
+    # RULE CHECKING METHODS (organized by rule category)
+    # ============================================================================
+
+    # Category 1: Core Encryption & Sabotage
     async def _check_blitzkrieg_encryption(self, node: ProcessNode, now: datetime) -> bool:
         """Check for rapid high-entropy file encryption pattern"""
         time_window = timedelta(seconds=self.thresholds['blitzkrieg_time_window'])
@@ -1343,6 +1367,7 @@ class DetectionEngine(BaseTask):
 
         return False
 
+    # Category 2: Defense Evasion & Stealth
     async def _check_lotl_ransomware(self, node: ProcessNode, now: datetime) -> bool:
         """Check for Living off the Land binary abuse"""
         # Check if process is a LotL binary
@@ -1392,6 +1417,7 @@ class DetectionEngine(BaseTask):
 
         return False
 
+    # Category 3: Discovery & Lateral Movement
     async def _check_reconnaissance(self, node: ProcessNode, now: datetime) -> bool:
         """Check for file enumeration followed by encryption"""
         # Would require tracking read-only operations vs write operations
@@ -1411,6 +1437,7 @@ class DetectionEngine(BaseTask):
 
         return False
 
+    # Category 4: Impact & Extortion
     async def _check_double_extortion(self, node: ProcessNode, now: datetime) -> bool:
         """Check for data exfiltration followed by encryption"""
         # Check if large data upload followed by encryption
@@ -1450,6 +1477,10 @@ class DetectionEngine(BaseTask):
                         return True
 
         return False
+
+    # ============================================================================
+    # SCORING & THREAT EVALUATION
+    # ============================================================================
 
     def _calculate_file_write_rate(self, node: ProcessNode) -> float:
         """Calculate files written per second in recent window"""
@@ -1611,13 +1642,32 @@ class DetectionEngine(BaseTask):
         # Reduce score after alert to avoid spam (but don't reset completely)
         process_node.suspicion_score = process_node.suspicion_score * 0.3
 
-    def _resolve_ppid(self, pid: int) -> Optional[int]:
-        """Resolve parent process ID"""
-        try:
-            process = psutil.Process(pid)
-            return process.ppid()
-        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-            return None
+    # ============================================================================
+    # UTILITY METHODS
+    # ============================================================================
+
+    @staticmethod
+    def _is_obfuscated_command_line(command_line: str) -> bool:
+        """Check if command line contains obfuscation patterns"""
+        obfuscation_patterns = [
+            r'-e[ncodema]{0,7}\s',  # -enc, -encode, -encoded
+            r'frombase64',
+            r'[A-Za-z0-9+/]{50,}==',  # Base64 encoded strings
+            r'\^',  # Caret obfuscation (e.g., p^o^w^e^r^s^h^e^l^l)
+            r'`',  # Backtick obfuscation
+            r'"{2,}',  # Multiple quotes
+            r'\$\w+\[\d+\]',  # Character substitution ($var[0])
+        ]
+
+        for pattern in obfuscation_patterns:
+            if re.search(pattern, command_line, re.IGNORECASE):
+                return True
+
+        return False
+
+    # ============================================================================
+    # LIFECYCLE & CLEANUP
+    # ============================================================================
 
     async def cleanup(self) -> None:
         """Cleanup resources"""
@@ -1644,22 +1694,4 @@ class DetectionEngine(BaseTask):
             except Exception as e:
                 LogManager.get().error(f"Error in periodic tree print: {e}", source=self.task_name)
                 await self.sleep(5)  # Wait before retrying
-
-    def _is_obfuscated_command_line(self, command_line: str) -> bool:
-        """Check if command line contains obfuscation patterns"""
-        obfuscation_patterns = [
-            r'-e[ncodema]{0,7}\s',  # -enc, -encode, -encoded
-            r'frombase64',
-            r'[A-Za-z0-9+/]{50,}==',  # Base64 encoded strings
-            r'\^',  # Caret obfuscation (e.g., p^o^w^e^r^s^h^e^l^l)
-            r'`',  # Backtick obfuscation
-            r'"{2,}',  # Multiple quotes
-            r'\$\w+\[\d+\]',  # Character substitution ($var[0])
-        ]
-
-        for pattern in obfuscation_patterns:
-            if re.search(pattern, command_line, re.IGNORECASE):
-                return True
-
-        return False
 

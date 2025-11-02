@@ -139,3 +139,11 @@ def is_kernel_process(pid: int) -> bool:
         return username.upper() == "NT AUTHORITY\\SYSTEM"
     except (psutil.NoSuchProcess, psutil.AccessDenied):
         return False
+
+def resolve_ppid(pid: int) -> Optional[int]:
+    """Resolve parent process ID"""
+    try:
+        process = psutil.Process(pid)
+        return process.ppid()
+    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+        return None
