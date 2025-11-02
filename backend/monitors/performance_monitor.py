@@ -1,5 +1,4 @@
 # monitors/performance_monitor.py
-import asyncio
 import psutil
 from datetime import datetime, timezone
 
@@ -36,6 +35,9 @@ class PerformanceMonitor(BaseMonitor):
                 )
 
                 await self._broker.publish(Channel.MONITOR, event)
+
+                # Increment event counter for status reporting
+                self.increment_event_counter()
 
                 LogManager.get().trace(
                     f"Performance metrics published - CPU: {performance_data['cpu']['usage']:.1f}%, "

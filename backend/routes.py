@@ -52,6 +52,55 @@ def get_performance():
         "timestamp": ""
     })
 
+@main_bp.route("/api/process-tree")
+def get_process_tree():
+    """Return process tree as JSON"""
+    try:
+        # Get detection engine instance from session manager
+        from backend.core.session_manager import SessionManager
+        session_manager = SessionManager.get()
+        detection_engine = session_manager.get_task("DetectionEngine")
+
+        if detection_engine and hasattr(detection_engine, 'process_tree'):
+            # Get process tree as dictionary
+            tree_dict = detection_engine.process_tree.to_dict(include_events=False)
+            return jsonify(tree_dict)
+        else:
+            return jsonify({
+                "error": "Detection engine not available",
+                "metadata": {
+                    "total_processes": 0,
+                    "orphaned_processes": 0,
+                    "timestamp": datetime.now().isoformat()
+                },
+                "statistics": {
+                    "total_processes": 0,
+                    "root_processes": 0,
+                    "orphaned_processes": 0,
+                    "threat_distribution": {"Low": 0, "Medium": 0, "High": 0, "Critical": 0}
+                },
+                "processes": {},
+                "orphaned_pids": []
+            })
+    except Exception as e:
+        LogManager().error(f"Error fetching process tree: {e}")
+        return jsonify({
+            "error": str(e),
+            "metadata": {
+                "total_processes": 0,
+                "orphaned_processes": 0,
+                "timestamp": datetime.now().isoformat()
+            },
+            "statistics": {
+                "total_processes": 0,
+                "root_processes": 0,
+                "orphaned_processes": 0,
+                "threat_distribution": {"Low": 0, "Medium": 0, "High": 0, "Critical": 0}
+            },
+            "processes": {},
+            "orphaned_pids": []
+        })
+
 def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
     """Register blueprint and start listening to Redis alerts"""
     app.register_blueprint(main_bp)

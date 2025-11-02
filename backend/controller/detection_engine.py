@@ -540,6 +540,234 @@ class ProcessTree:
                 updated += 1
         return updated
 
+    def _serialize_datetime(self, dt) -> Optional[str]:
+        """
+        Safely serialize a datetime object to ISO format string.
+
+        Args:
+            dt: datetime object, string, or None
+
+        Returns:
+            ISO format string or None
+        """
+        if dt is None:
+            return None
+        if isinstance(dt, str):
+            return dt  # Already a string
+        if isinstance(dt, datetime):
+            return dt.isoformat()
+        return str(dt)  # Fallback for other types
+
+    def _serialize_node(self, node: ProcessNode, include_events: bool = False) -> Dict:
+        """
+        Serialize a single ProcessNode to a JSON-compatible dictionary.
+
+        Args:
+            node: ProcessNode to serialize
+            include_events: If True, includes detailed event information (can be large)
+
+        Returns:
+            Dictionary representation of the node
+        """
+        serialized = {
+            "pid": node.pid,
+            "ppid": node.ppid,
+            "name": node.name,
+            "path": node.path,
+            "creation_time": self._serialize_datetime(node.creation_time),
+            "is_active": node.is_active,
+            "termination_time": self._serialize_datetime(node.termination_time),
+
+            # Statistics
+            "statistics": {
+                "files_created": node.files_created,
+                "files_deleted": node.files_deleted,
+                "files_modified": node.files_modified,
+                "files_renamed": node.files_renamed,
+                "high_entropy_files": node.high_entropy_files,
+                "total_bytes_written": node.total_bytes_written,
+                "network_uploads_bytes": node.network_uploads_bytes,
+                "unsigned_modules_count": node.unsigned_modules_count,
+            },
+
+            # Collections (convert sets to lists for JSON)
+            "children": list(node.children),
+            "directories_accessed": list(node.directories_accessed),
+            "file_extensions_modified": list(node.file_extensions_modified),
+            "external_ips_contacted": list(node.external_ips_contacted),
+            "loaded_modules": list(node.loaded_modules),
+            "crypto_libraries_loaded": list(node.crypto_libraries_loaded),
+            "suspicious_location_modules": list(node.suspicious_location_modules),
+
+            # Process details
+            "process_details": {
+                "command_line": node.command_line,
+                "is_signed": node.is_signed,
+                "process_hash": node.process_hash,
+                "integrity_level": node.integrity_level,
+                "parent_command_line": node.parent_command_line,
+                "user": node.user,
+                "parent_image": node.parent_image,
+                "signature_status": node.signature_status,
+                "signature": node.signature,
+            },
+
+            # Behavioral flags
+            "behavioral_flags": {
+                "has_shadow_copy_deletion": node.has_shadow_copy_deletion,
+                "has_ransom_note_created": node.has_ransom_note_created,
+                "has_elevated_privileges": node.has_elevated_privileges,
+                "spawned_from_suspicious_parent": node.spawned_from_suspicious_parent,
+                "uses_obfuscated_command_line": node.uses_obfuscated_command_line,
+            },
+
+            # Threat assessment
+            "threat_assessment": {
+                "suspicion_score": node.suspicion_score,
+                "threat_level": node.threat_level,
+                "matched_rules": [
+                    {
+                        "rule_id": match.rule.rule_id,
+                        "rule_name": match.rule.name,
+                        "category": match.rule.category.value,
+                        "confidence": match.rule.confidence.value,
+                        "score": match.rule.score,
+                        "timestamp": self._serialize_datetime(match.timestamp),
+                        "details": match.details,
+                    }
+                    for match in node.matched_rules
+                ],
+            },
+
+            # Module hashes
+            "module_hashes": node.module_hashes,
+
+            # Temporal tracking
+            "temporal": {
+                "last_activity_time": self._serialize_datetime(node.last_activity_time),
+                "activity_window_start": self._serialize_datetime(node.activity_window_start),
+                "file_write_rate": len(node.file_write_timestamps),
+            },
+        }
+
+        # Optionally include detailed event information
+        if include_events:
+            serialized["events"] = {
+                "file_operations_count": len(node.file_operations),
+                "registry_operations_count": len(node.registry_operations),
+                "network_operations_count": len(node.network_operations),
+                # Include last few events as samples
+                "recent_file_operations": [
+                    {
+                        "event_id": event.get_id(),
+                        "timestamp": self._serialize_datetime(event.metadata.timestamp),
+                        "activity": event.get_payload().get("activity"),
+                        "details": event.get_payload().get("details", {}),
+                    }
+                    for event in list(node.file_operations)[-10:]  # Last 10 events
+                ],
+            }
+
+        return serialized
+
+    def to_json(self, include_events: bool = False, pretty: bool = True) -> str:
+        """
+        Serialize the entire process tree to JSON format.
+
+        Args:
+            include_events: If True, includes detailed event information (warning: can be large)
+            pretty: If True, formats JSON with indentation for readability
+
+        Returns:
+            JSON string representation of the process tree
+        """
+        import json
+
+        tree_data = {
+            "metadata": {
+                "total_processes": len(self._processes),
+                "orphaned_processes": len(self._orphaned_pids),
+                "timestamp": datetime.now().isoformat(),
+            },
+            "statistics": self.get_tree_statistics(),
+            "processes": {
+                str(pid): self._serialize_node(node, include_events)
+                for pid, node in self._processes.items()
+            },
+            "orphaned_pids": list(self._orphaned_pids),
+        }
+
+        if pretty:
+            return json.dumps(tree_data, indent=2, ensure_ascii=False)
+        else:
+            return json.dumps(tree_data, ensure_ascii=False)
+
+    def to_dict(self, include_events: bool = False) -> Dict:
+        """
+        Serialize the entire process tree to a dictionary (JSON-compatible).
+
+        Args:
+            include_events: If True, includes detailed event information
+
+        Returns:
+            Dictionary representation of the process tree
+        """
+        tree_data = {
+            "metadata": {
+                "total_processes": len(self._processes),
+                "orphaned_processes": len(self._orphaned_pids),
+                "timestamp": datetime.now().isoformat(),
+            },
+            "statistics": self.get_tree_statistics(),
+            "processes": {
+                str(pid): self._serialize_node(node, include_events)
+                for pid, node in self._processes.items()
+            },
+            "orphaned_pids": list(self._orphaned_pids),
+        }
+
+        return tree_data
+
+    def export_subtree_json(self, root_pid: int, include_events: bool = False, pretty: bool = True) -> str:
+        """
+        Export a subtree starting from a specific process as JSON.
+
+        Args:
+            root_pid: Root process PID to start from
+            include_events: If True, includes detailed event information
+            pretty: If True, formats JSON with indentation
+
+        Returns:
+            JSON string representation of the subtree, or None if root not found
+        """
+        import json
+
+        root_node = self.get_process(root_pid)
+        if not root_node:
+            return json.dumps({"error": f"Process {root_pid} not found"}, indent=2)
+
+        # Get all descendants
+        descendants = self.get_descendants(root_pid)
+        all_nodes = [root_node] + descendants
+
+        subtree_data = {
+            "metadata": {
+                "root_pid": root_pid,
+                "root_name": root_node.name,
+                "total_processes": len(all_nodes),
+                "timestamp": datetime.now().isoformat(),
+            },
+            "processes": {
+                str(node.pid): self._serialize_node(node, include_events)
+                for node in all_nodes
+            },
+        }
+
+        if pretty:
+            return json.dumps(subtree_data, indent=2, ensure_ascii=False)
+        else:
+            return json.dumps(subtree_data, ensure_ascii=False)
+
 
 class DetectionEngine(BaseTask):
     """Main detection engine that analyzes events and detects malicious patterns"""
@@ -768,7 +996,7 @@ class DetectionEngine(BaseTask):
         LogManager.get().info("Detection Engine started and listening for monitor events...", source=self.task_name)
 
         # Start periodic tree printing task
-        self._tree_print_task = asyncio.create_task(self._periodic_tree_print())
+        #self._tree_print_task = asyncio.create_task(self._periodic_tree_print())
 
         async for event in self._broker.subscribe(Channel.MONITOR, stop_check=self.is_stopped):
             if not self.should_continue():

@@ -14,6 +14,10 @@ export const routes: Routes = [
     loadComponent: () => import('./components/monitoring/monitoring.component').then(m => m.MonitoringComponent)
   },
   {
+    path: 'process-tree',
+    loadComponent: () => import('./components/process-tree/process-tree.component').then(m => m.ProcessTreeComponent)
+  },
+  {
     path: 'settings',
     loadComponent: () => import('./components/settings/settings.component').then(m => m.SettingsComponent)
   },
@@ -22,4 +26,3 @@ export const routes: Routes = [
     redirectTo: ''
   }
 ];
-

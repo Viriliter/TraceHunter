@@ -354,6 +354,9 @@ class ProcessMonitor(BaseMonitor):
         # Use sync publish for callback context
         self._broker.publish_sync(Channel.MONITOR, monitor_event)
 
+        # Increment event counter for status reporting
+        self.increment_event_counter()
+
     def _handle_image_load_event(self, event: Tuple[int, Any]) -> None:
         """Handle image (DLL/EXE) load events"""
         resolved_event = self.resolve_image_load_event(event)
@@ -430,6 +433,9 @@ class ProcessMonitor(BaseMonitor):
 
         self._broker.publish_sync(Channel.MONITOR, monitor_event)
 
+        # Increment event counter for status reporting
+        self.increment_event_counter()
+
     def _handle_remote_thread_event(self, event: Tuple[int, Any]) -> None:
         """Handle remote thread creation events (Process Injection detection)"""
         resolved_event = self.resolve_remote_thread_event(event)
@@ -477,6 +483,9 @@ class ProcessMonitor(BaseMonitor):
         )
 
         self._broker.publish_sync(Channel.MONITOR, monitor_event)
+
+        # Increment event counter for status reporting
+        self.increment_event_counter()
 
     async def pre_run(self) -> int:
         """Pre-run check for ProcessMonitor"""

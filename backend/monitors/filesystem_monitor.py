@@ -147,6 +147,9 @@ class FilesystemMonitor(BaseMonitor):
             # Use sync publish for callback context
             self._broker.publish_sync(Channel.MONITOR, monitor_event)
 
+            # Increment event counter for status reporting
+            self.increment_event_counter()
+
     async def pre_run(self) -> int:
         """Pre-run check for FilesystemMonitor"""
         try:

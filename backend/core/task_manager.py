@@ -217,14 +217,68 @@ class TaskManager:
         LogManager.get().info("All tasks stopped.", source="TaskManager")
 
     async def watchdog(self):
-        while True:
+        """Monitor tasks and automatically restart core tasks if they exit unexpectedly"""
+        while not self.__shutdown:
             await asyncio.sleep(5)
             exited_tasks = []
 
             for name, task in self.__tasks.items():
                 if task.done():
-                    LogManager.get().warning(f"Task {name} exited unexpectedly", source="TaskManager")
+                    # Check if task exited with an exception
+                    try:
+                        exception = task.exception()
+                        if exception:
+                            LogManager.get().error(
+                                f"Task '{name}' exited with exception: {type(exception).__name__}: {exception}",
+                                source="TaskManager"
+                            )
+                        else:
+                            LogManager.get().warning(f"Task '{name}' exited unexpectedly", source="TaskManager")
+                    except asyncio.CancelledError:
+                        LogManager.get().info(f"Task '{name}' was cancelled", source="TaskManager")
+                    except Exception as e:
+                        LogManager.get().error(f"Error checking task '{name}': {e}", source="TaskManager")
+
                     exited_tasks.append(name)
 
+            # Process exited tasks
             for name in exited_tasks:
+                # Remove from tracking first
                 self.__tasks.pop(name, None)
+
+                # Check if it's a core task that should be restarted
+                from backend.core.session_manager import SessionManager
+                session_manager = SessionManager.get()
+
+                if session_manager.is_core_task(name):
+                    LogManager.get().warning(
+                        f"Core task '{name}' terminated unexpectedly. Attempting to restart...",
+                        source="TaskManager"
+                    )
+
+                    try:
+                        # Restart the core task
+                        restart_success = await session_manager.restart_core_task(name)
+
+                        if restart_success:
+                            LogManager.get().info(
+                                f"Core task '{name}' successfully restarted",
+                                source="TaskManager"
+                            )
+                        else:
+                            LogManager.get().error(
+                                f"Failed to restart core task '{name}'",
+                                source="TaskManager"
+                            )
+                    except Exception as e:
+                        LogManager.get().error(
+                            f"Exception while restarting core task '{name}': {e}",
+                            source="TaskManager"
+                        )
+                else:
+                    LogManager.get().info(
+                        f"Non-core task '{name}' exited and will not be restarted",
+                        source="TaskManager"
+                    )
+
+        LogManager.get().debug("Watchdog stopped", source="TaskManager")

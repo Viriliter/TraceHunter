@@ -53,6 +53,9 @@ def run_async_tasks():
 
     LogManager.get().info("Starting tasks based on configuration...", source="INIT")
 
+    # Set broker in SessionManager for task reinitialization
+    SessionManager.get().set_broker(BROKER)
+
     # Always-enabled core tasks (Handlers and Executors)
     core_tasks = {
         "MonitorHandler": MonitorHandler,
@@ -70,12 +73,16 @@ def run_async_tasks():
         "RegistryMonitor": RegistryMonitor,
     }
 
-    # Start core tasks (always enabled)
+    # Start core tasks (always enabled) and register them for auto-restart
     for task_name, task_class in core_tasks.items():
         try:
             task_instance = task_class(BROKER)
             TaskManager.get().add(task_instance)
-            LogManager.get().info(f"Core task '{task_name}' started.", source="INIT")
+
+            # Register core task in SessionManager for auto-restart
+            SessionManager.get().register_core_task(task_name, task_instance, task_class)
+
+            LogManager.get().info(f"Core task '{task_name}' started and registered for auto-restart.", source="INIT")
         except Exception as e:
             LogManager.get().error(f"Failed to initialize core task '{task_name}': {e}", source="INIT")
 
@@ -103,6 +110,13 @@ def shutdown(signum=None, frame=None):
     """Gracefully shutdown the application."""
     print("\n")  # For a new line after Ctrl+C
     LogManager.get().info("Shutdown signal received (Ctrl+C). Stopping all tasks...", source="SYSTEM")
+
+    try:
+        # Disable auto-restart before shutting down tasks
+        SessionManager.get().disable_auto_restart()
+        LogManager.get().debug("Auto-restart disabled for shutdown", source="SYSTEM")
+    except Exception as e:
+        LogManager.get().error(f"Error disabling auto-restart: {type(e).__name__}: {str(e)}", source="SYSTEM")
 
     try:
         # First, stop all tasks
