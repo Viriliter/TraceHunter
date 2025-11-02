@@ -30,15 +30,16 @@ if %ERRORLEVEL% NEQ 0 (
 )
 echo.
 
-REM Get the directory where this batch file is located
-set "SCRIPT_DIR=%~dp0"
-set "SCRIPT_DIR=%SCRIPT_DIR:~0,-1%"
+REM Get the directory where the project is located
+set "PROJECT_DIR=%~dp0"
+set "PROJECT_DIR=%PROJECT_DIR:~0,-1%"
+for %%i in ("%PROJECT_DIR%\..") do set "PROJECT_DIR=%%~fi"
 
 REM Check if virtual environment exists
-if exist "%SCRIPT_DIR%\.venv\Scripts\activate.bat" (
+if exist "%PROJECT_DIR%\.venv\Scripts\activate.bat" (
     echo Found virtual environment (.venv)
-    set "PYTHON_CMD=%SCRIPT_DIR%\.venv\Scripts\python.exe"
-    set "VENV_ACTIVATE=%SCRIPT_DIR%\.venv\Scripts\activate.bat"
+    set "PYTHON_CMD=%PROJECT_DIR%\.venv\Scripts\python.exe"
+    set "VENV_ACTIVATE=%PROJECT_DIR%\.venv\Scripts\activate.bat"
 ) else (
     echo Warning: Virtual environment not found, using system Python
     set "PYTHON_CMD=python"
@@ -59,9 +60,9 @@ echo.
 
 REM Initiate backend server (Python will read .env automatically)
 if defined VENV_ACTIVATE (
-    start "Flask Backend" cmd /k "cd /d "%SCRIPT_DIR%" && call "%VENV_ACTIVATE%" && python "%SCRIPT_DIR%\run.py""
+    start "Flask Backend" cmd /k "cd /d "%PROJECT_DIR%" && call "%VENV_ACTIVATE%" && python "%PROJECT_DIR%\run.py""
 ) else (
-    start "Flask Backend" cmd /k "cd /d "%SCRIPT_DIR%" && "%PYTHON_CMD%" "%SCRIPT_DIR%\run.py""
+    start "Flask Backend" cmd /k "cd /d "%PROJECT_DIR%" && "%PYTHON_CMD%" "%PROJECT_DIR%\run.py""
 )
 
 REM Wait a few seconds to ensure the backend starts before the frontend
@@ -72,7 +73,7 @@ echo Frontend: http://%FRONTEND_HOST%:%FRONTEND_PORT%
 echo.
 
 REM Initiate frontend server
-start "Angular Frontend" cmd /k "cd /d "%SCRIPT_DIR%\frontend" && npm start -- --host=%FRONTEND_HOST% --port=%FRONTEND_PORT%"
+start "Angular Frontend" cmd /k "cd /d "%PROJECT_DIR%\frontend" && npm start -- --host=%FRONTEND_HOST% --port=%FRONTEND_PORT%"
 
 echo.
 echo [3/3] Servers Started Successfully!

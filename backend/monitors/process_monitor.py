@@ -504,7 +504,6 @@ class ProcessMonitor(BaseMonitor):
             # - Event ID 5: Process Terminate
             # - Event ID 7: Image Load
             providers.append(create_provider("Microsoft-Windows-Sysmon/Operational"))
-            print(providers[0].name, providers[0].guid)
         except Exception as e:
             LogManager.get().error(
                 "Failed to start: Process monitor could not resolve Sysmon provider. Make sure Sysmon is installed.",

@@ -42,7 +42,6 @@ class LogManager:
         return cls()
 
     def set_level(self, level: int) -> None:
-        print("xxxxxxxxxxxxxxxxxxxxxxxxxx", level)
         self._level_filter = level
 
     def add_handler(self, handler: LogHandler) -> None:

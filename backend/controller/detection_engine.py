@@ -337,30 +337,42 @@ class ProcessTree:
 
         return "\n".join(output_lines)
 
-    def _print_node(self, node: ProcessNode, prefix: str, is_last: bool, output_lines: List[str], show_stats: bool):
+    def _print_node_recursive(
+        self,
+        node: ProcessNode,
+        output_lines: List[str],
+        prefix: str = "",
+        is_last: bool = True,
+        show_stats: bool = False,
+        show_system_helpers: bool = True
+    ):
         """
-        Recursively print a node and its children.
+        Recursively print a node and its children using tree-style connectors.
 
         Args:
             node: ProcessNode to print
+            output_lines: List to append output lines to
             prefix: String prefix for indentation
             is_last: Whether this is the last child at this level
-            output_lines: List to append output lines to
-            show_stats: Whether to include statistics
+            show_stats: If True, includes additional statistics
+            show_system_helpers: If False, filters out system helper processes
         """
-        # Build the tree connector
-        connector = "└── " if is_last else "├── "
+        # System helper processes to optionally filter out
+        SYSTEM_HELPERS = {"conhost.exe", "openconsole.exe", "csrss.exe", "openconsole.ex"}
 
-        # Build process info line
-        process_info = f"{node.name} (PID: {node.pid})"
+        # Filter system helpers if requested (case-insensitive)
+        if not show_system_helpers and node.name.lower() in SYSTEM_HELPERS:
+            return
 
-        # Add statistics if requested
+        # Build process info line with name, PID, status, and suspicion score
+        status = "ACTIVE" if node.is_active else "INACTIVE"
+        process_info = f"{node.name} (PID: {node.pid} PPID:{node.ppid}) [{status}] [Score: {node.suspicion_score:.2f}]"
+
+        # Add additional statistics if requested
         if show_stats:
             stats_parts = []
             if node.threat_level != "Low":
                 stats_parts.append(f"Threat: {node.threat_level}")
-            if node.suspicion_score > 0:
-                stats_parts.append(f"Score: {node.suspicion_score:.1f}")
             if node.files_created > 0 or node.files_deleted > 0 or node.files_modified > 0:
                 stats_parts.append(f"Files: +{node.files_created}/-{node.files_deleted}/~{node.files_modified}")
             if node.high_entropy_files > 0:
@@ -369,10 +381,9 @@ class ProcessTree:
             if stats_parts:
                 process_info += f" [{', '.join(stats_parts)}]"
 
-        # Add the line
+        # Format with tree-style connectors
+        connector = "└── " if is_last else "├── "
         output_lines.append(f"{prefix}{connector}{process_info}")
-
-        # Prepare prefix for children
         child_prefix = prefix + ("    " if is_last else "│   ")
 
         # Get and sort children
@@ -382,7 +393,27 @@ class ProcessTree:
         # Print children recursively
         for i, child in enumerate(children):
             is_last_child = (i == len(children) - 1)
-            self._print_node(child, child_prefix, is_last_child, output_lines, show_stats)
+            self._print_node_recursive(
+                child,
+                output_lines,
+                prefix=child_prefix,
+                is_last=is_last_child,
+                show_stats=show_stats,
+                show_system_helpers=show_system_helpers
+            )
+
+    def _print_node(self, node: ProcessNode, prefix: str, is_last: bool, output_lines: List[str], show_stats: bool):
+        """
+        Recursively print a node and its children using tree-style connectors.
+        """
+        self._print_node_recursive(
+            node=node,
+            output_lines=output_lines,
+            prefix=prefix,
+            is_last=is_last,
+            show_stats=show_stats,
+            show_system_helpers=True
+        )
 
     def get_tree_statistics(self) -> Dict[str, any]:
         """Get overall statistics about the process tree"""
@@ -406,11 +437,11 @@ class ProcessTree:
         """
         Generate a simple hierarchical representation of the process tree using tabs.
         Format:
-        parent-process (PID:xxxx) [ACTIVE]
-            process-1.exe (PID:xxxx) [INACTIVE]
-            process-2.exe (PID:xxxx) [ACTIVE]
-                child-process-1.exe (PID:xxxx) [ACTIVE]
-            child-process-3.exe (PID:xxxx) [INACTIVE]
+        parent-process (PID:xxxx) [ACTIVE] [Score: xx.xx]
+            process-1.exe (PID:xxxx) [INACTIVE] [Score: xx.xx]
+            process-2.exe (PID:xxxx) [ACTIVE] [Score: xx.xx]
+                child-process-1.exe (PID:xxxx) [ACTIVE] [Score: xx.xx]
+            child-process-3.exe (PID:xxxx) [INACTIVE] [Score: xx.xx]
 
         Args:
             show_system_helpers: If True, includes system helper processes like conhost.exe
@@ -418,18 +449,12 @@ class ProcessTree:
         Returns:
             String representation of the process hierarchy
         """
-        # System helper processes to optionally filter out (case-insensitive, partial match)
-        SYSTEM_HELPERS = {"conhost.exe", "openconsole.exe", "csrss.exe", "openconsole.ex"}
-
         output_lines = []
 
         # Find all root processes (processes with no parent or parent not in tree)
         root_processes = []
         for pid, node in self._processes.items():
             if node.ppid is None or node.ppid not in self._processes:
-                # Filter system helpers if requested (case-insensitive)
-                if not show_system_helpers and node.name.lower() in SYSTEM_HELPERS:
-                    continue
                 root_processes.append(node)
 
         if not root_processes:
@@ -438,27 +463,16 @@ class ProcessTree:
         # Sort by PID for consistent output
         root_processes.sort(key=lambda n: n.pid)
 
-        def _print_hierarchy(node: ProcessNode, indent_level: int = 0):
-            """Recursively print node and its children with tab indentation"""
-            # Filter system helpers if requested (case-insensitive)
-            if not show_system_helpers and node.name.lower() in SYSTEM_HELPERS:
-                return
-
-            tabs = "\t" * indent_level
-            status = "[ACTIVE]" if node.is_active else "[INACTIVE]"
-            output_lines.append(f"{tabs}{node.name} (PID:{node.pid}) {status}")
-
-            # Get and sort children
-            children = self.get_children(node.pid)
-            children.sort(key=lambda n: n.pid)
-
-            # Print children recursively
-            for child in children:
-                _print_hierarchy(child, indent_level + 1)
-
-        # Print each root tree
+        # Print each root tree using the unified recursive function
         for root in root_processes:
-            _print_hierarchy(root, indent_level=0)
+            self._print_node_recursive(
+                node=root,
+                output_lines=output_lines,
+                prefix="",
+                is_last=True,
+                show_stats=False,
+                show_system_helpers=show_system_helpers
+            )
 
         return "\n".join(output_lines)
 
@@ -1694,4 +1708,3 @@ class DetectionEngine(BaseTask):
             except Exception as e:
                 LogManager.get().error(f"Error in periodic tree print: {e}", source=self.task_name)
                 await self.sleep(5)  # Wait before retrying
-
