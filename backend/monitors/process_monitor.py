@@ -385,56 +385,45 @@ class ProcessMonitor(BaseMonitor):
         if len(self.__recent_module_loads[process_id]) < self.__module_cache_max_size:
             self.__recent_module_loads[process_id].add(module_path)
 
-        # Filter: Only report interesting modules
-        # 1. Cryptographic libraries
-        crypto_libraries = [
-            'bcrypt.dll', 'advapi32.dll', 'crypt32.dll', 'cryptbase.dll',
-            'cryptsp.dll', 'ncrypt.dll', 'ncryptprov.dll'
+        # Windows native cryptographic libraries (legitimate, used for tracking only)
+        # These are standard Windows crypto APIs, not third-party libraries
+        windows_crypto_libraries = [
+            'bcrypt.dll',      # Windows CNG (Cryptography Next Generation)
+            'advapi32.dll',    # Advanced Windows API (includes CryptoAPI)
+            'crypt32.dll',     # Windows Crypto API
+            'cryptbase.dll',   # Crypto base support
+            'cryptsp.dll',     # Crypto service provider
+            'ncrypt.dll',      # Windows CNG key storage
+            'ncryptprov.dll'   # CNG provider
         ]
 
-        # 2. Unsigned or suspicious location modules
-        is_suspicious_location = (
-            'temp' in module_path or
-            'appdata' in module_path or
-            'downloads' in module_path or
-            not module_path.startswith('c:\\windows')
-        )
+        is_windows_crypto_lib = module_name in windows_crypto_libraries
 
-        is_unsigned = not resolved_event.get("is_signed", False)
-        is_crypto_lib = module_name in crypto_libraries
+        # Mark crypto library usage for DetectionEngine correlation
+        # DetectionEngine will perform intelligent analysis of crypto library usage patterns
+        details = {
+            "module_name": module_name,
+            "module_path": resolved_event.get("module_path"),
+            "is_signed": resolved_event.get("is_signed"),
+            "signature_status": resolved_event.get("signature_status"),
+            "is_crypto_library": is_windows_crypto_lib,  # Windows native crypto
+        }
 
-        # Only report if it's interesting
-        if not (is_crypto_lib or (is_unsigned and is_suspicious_location)):
-            return None
-
-        # Log interesting module loads
-        if is_crypto_lib:
+        # Log Windows crypto library loads for tracking
+        if is_windows_crypto_lib:
             LogManager.get().debug(
-                f"Cryptographic library loaded - {module_name} by {process_name} (PID: {process_id})",
-                source=self.task_name
-            )
-        elif is_unsigned and is_suspicious_location:
-            LogManager.get().debug(
-                f"Unsigned module from suspicious location - {module_name} by {process_name} (PID: {process_id})",
+                f"Windows crypto library loaded - {module_name} by {process_name} (PID: {process_id})",
                 source=self.task_name
             )
 
-        # Create and publish monitor event
+        # Create and publish monitor event for all interesting module loads
+        # DetectionEngine will intelligently determine if it's suspicious
         monitor_event = create_monitor_event(
             provider="ProcessMonitor",
             process_id=process_id,
             process_name=process_name,
             activity=self.ActivityTypes.MODULE_LOAD,
-            details={
-                "module_name": module_name,
-                "module_path": resolved_event.get("module_path"),
-                "image_base": resolved_event.get("image_base"),
-                "image_size": resolved_event.get("image_size"),
-                "is_signed": resolved_event.get("is_signed"),
-                "signature_type": resolved_event.get("signature_type"),
-                "is_crypto_library": is_crypto_lib,
-                "is_suspicious_location": is_suspicious_location
-            },
+            details=details,
             process_path=resolved_event.get("process_path"),
             subject_domain_name=os.environ.get('COMPUTERNAME', 'UNKNOWN')
         )
