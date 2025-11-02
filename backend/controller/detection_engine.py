@@ -864,7 +864,7 @@ class DetectionEngine(BaseTask):
 
     async def _handle_process_event(self, process_node: ProcessNode, activity: str, details: dict, event: Event) -> None:
         """Handle process monitoring events"""
-        if activity == "ProcessCreation":
+        if activity == ProcessMonitor.ActivityTypes.PROCESS_CREATION:
             process_node.is_active = True
 
             # Extract command line if available
@@ -930,14 +930,23 @@ class DetectionEngine(BaseTask):
                 source=self.task_name
             )
 
-        elif activity == "ProcessTermination":
-            # Process terminated - mark as inactive
-            process_node.is_active = False
-            process_node.termination_time = datetime.now()
-            LogManager.get().debug(
-                f"Process terminated: {process_node.name} (PID: {process_node.pid})",
-                source=self.task_name
-            )
+        elif activity == ProcessMonitor.ActivityTypes.PROCESS_TERMINATION:
+            # Process terminated - update process state in tree
+            if process_node:
+                process_node.is_active = False
+                process_node.termination_time = datetime.now()
+
+                # Extract termination details
+                if "utc_time" in details:
+                    process_node.termination_time = details.get("utc_time")
+
+                LogManager.get().debug(
+                    f"Process terminated: {process_node.name} (PID: {process_node.pid})",
+                    source=self.task_name
+                )
+
+                # Note: Keep process in tree for forensic analysis
+                # Don't remove it immediately as it may be needed for correlation
 
         elif activity == ProcessMonitor.ActivityTypes.MODULE_LOAD:
             # Module (DLL/EXE) load event from Sysmon Event ID 7
@@ -945,7 +954,8 @@ class DetectionEngine(BaseTask):
             module_path = details.get("module_path", "")
             is_signed = details.get("is_signed", False)
             is_crypto_library = details.get("is_crypto_library", False)
-            is_suspicious_location = details.get("is_suspicious_location", False)
+            signature_status = details.get("signature_status", "Unknown")
+            signature = details.get("signature", "")
 
             # Extract module hash if available
             if "hashes" in details:
@@ -953,18 +963,6 @@ class DetectionEngine(BaseTask):
                 if "SHA256=" in hashes_str:
                     module_hash = hashes_str.split("SHA256=")[-1].split(",")[0].strip()
                     process_node.module_hashes[module_path] = module_hash
-
-            # Signature information
-            if "signature_status" in details:
-                signature_status = details.get("signature_status")
-                if signature_status in ["Invalid", "Unavailable"]:
-                    process_node.suspicion_score += 3.0
-
-            if "signature" in details:
-                signature = details.get("signature")
-                if signature and signature != "-":
-                    # Track signature info (could be used for whitelist/blacklist)
-                    pass
 
             # Track module loading
             process_node.loaded_modules.add(module_path)
@@ -977,18 +975,245 @@ class DetectionEngine(BaseTask):
                     source=self.task_name
                 )
 
-            # Track unsigned modules from suspicious locations
-            if not is_signed and is_suspicious_location:
-                process_node.unsigned_modules_count += 1
+            # Detect whether module is suspicious or not
+            suspicion_indicators = self._analyze_module_suspicion(
+                process_node=process_node,
+                module_name=module_name,
+                module_path=module_path,
+                is_signed=is_signed,
+                signature_status=signature_status,
+                signature=signature
+            )
+
+            if suspicion_indicators["is_suspicious"]:
                 process_node.suspicious_location_modules.add(module_path)
+                if not is_signed:
+                    process_node.unsigned_modules_count += 1
 
-                # Add suspicion score for unsigned modules from suspicious locations
-                process_node.suspicion_score += 5.0
+                # Add weighted suspicion score based on indicators
+                suspicion_weight = suspicion_indicators["suspicion_weight"]
+                process_node.suspicion_score += suspicion_weight
 
+                # Log with detailed reasoning
                 LogManager.get().warning(
-                    f"Unsigned module from suspicious location loaded: {module_name} by {process_node.name} (PID: {process_node.pid})",
+                    f"Suspicious module loaded: {module_name} by {process_node.name} (PID: {process_node.pid}) - "
+                    f"Reasons: {', '.join(suspicion_indicators['reasons'])} (Score: +{suspicion_weight})",
                     source=self.task_name
                 )
+
+    def _analyze_module_suspicion(
+        self,
+        process_node: ProcessNode,
+        module_name: str,
+        module_path: str,
+        is_signed: bool,
+        signature_status: str,
+        signature: str
+    ) -> Dict:
+        """
+        Intelligently analyze if a module load is suspicious based on multiple factors.
+
+        Returns:
+            Dict with keys:
+                - is_suspicious: bool
+                - suspicion_weight: float (0-20)
+                - reasons: List[str]
+        """
+        reasons = []
+        suspicion_weight = 0.0
+
+        # Factor 1: Location analysis (weighted)
+        location_score = 0.0
+        is_temp = 'temp' in module_path or 'tmp' in module_path
+        is_appdata = 'appdata' in module_path
+        is_downloads = 'downloads' in module_path
+        is_recycle = 'recycle' in module_path or '$recycle.bin' in module_path
+        is_system_dir = module_path.startswith('c:\\windows\\system32') or module_path.startswith('c:\\windows\\syswow64')
+        is_program_files = 'program files' in module_path
+
+        if is_temp:
+            location_score += 8.0
+            reasons.append("loaded from TEMP directory")
+        if is_appdata and not is_signed:
+            location_score += 5.0
+            reasons.append("unsigned module from AppData")
+        if is_downloads:
+            location_score += 7.0
+            reasons.append("loaded from Downloads folder")
+        if is_recycle:
+            location_score += 10.0
+            reasons.append("loaded from Recycle Bin")
+
+        # Factor 2: Signature analysis (weighted)
+        signature_score = 0.0
+        if not is_signed:
+            if not is_system_dir and not is_program_files:
+                signature_score += 4.0
+                reasons.append("unsigned from non-standard location")
+
+        if signature_status == "Invalid":
+            signature_score += 8.0
+            reasons.append("invalid signature")
+        elif signature_status == "Unavailable" and not is_system_dir:
+            signature_score += 2.0
+
+        # Factor 3: Process context analysis
+        context_score = 0.0
+
+        # Check if parent process is suspicious
+        parent = self.process_tree.get_parent(process_node.pid)
+        if parent and parent.suspicion_score > 50:
+            context_score += 5.0
+            reasons.append(f"parent process ({parent.name}) is suspicious")
+
+        # Check if process itself already has high suspicion
+        if process_node.suspicion_score > 60:
+            context_score += 3.0
+            reasons.append("process already flagged as suspicious")
+
+        # Check if this process has unusual behavior
+        if process_node.high_entropy_files > 5:
+            context_score += 4.0
+            reasons.append("process created high-entropy files")
+
+        # Factor 4: Module name analysis
+        name_score = 0.0
+        suspicious_names = [
+            'inject', 'loader', 'payload', 'stub', 'dropper',
+            'crypt', 'lock', 'ransom', 'encrypt'
+        ]
+
+        for suspicious_keyword in suspicious_names:
+            if suspicious_keyword in module_name:
+                name_score += 6.0
+                reasons.append(f"suspicious name pattern: '{suspicious_keyword}'")
+                break
+
+        # Check for random-looking names (heuristic)
+        if len(module_name) > 8 and not any(c in module_name for c in ['.dll', '.exe']):
+            # Count vowels vs consonants ratio as basic randomness check
+            vowels = sum(1 for c in module_name if c in 'aeiou')
+            if vowels < len(module_name) * 0.15:  # Very few vowels = possibly random
+                name_score += 3.0
+                reasons.append("random-looking module name")
+
+        # Factor 5: Timing and behavioral context
+        behavior_score = 0.0
+
+        # Check if crypto library was recently loaded by same process
+        if process_node.crypto_libraries_loaded and not is_signed:
+            behavior_score += 5.0
+            reasons.append("unsigned module after crypto library load")
+
+        # Check if process made shadow copy deletions
+        if process_node.has_shadow_copy_deletion:
+            behavior_score += 6.0
+            reasons.append("process deleted shadow copies")
+
+        # Factor 6: Malicious crypto library usage patterns
+        crypto_score = 0.0
+
+        # Common crypto DLLs used by ransomware and malware
+        # These are legitimate crypto libraries, but suspicious when used by non-signed executables
+        # from unusual locations
+        malware_common_crypto_dlls = {
+            # OpenSSL variants (heavily used by ransomware)
+            'libeay32.dll': 'OpenSSL crypto library',
+            'ssleay32.dll': 'OpenSSL SSL library',
+            'libcrypto-1_1.dll': 'OpenSSL 1.1 crypto',
+            'libcrypto-1_1-x64.dll': 'OpenSSL 1.1 crypto (x64)',
+            'libssl-1_1.dll': 'OpenSSL 1.1 SSL',
+            'libssl-1_1-x64.dll': 'OpenSSL 1.1 SSL (x64)',
+            'libcrypto-3.dll': 'OpenSSL 3.0 crypto',
+            'libcrypto-3-x64.dll': 'OpenSSL 3.0 crypto (x64)',
+
+            # Crypto++ library
+            'cryptopp.dll': 'Crypto++ library',
+            'cryptlib.dll': 'Crypto++ library variant',
+
+            # Botan crypto library
+            'botan.dll': 'Botan crypto library',
+            'botan-2.dll': 'Botan crypto library v2',
+
+            # libsodium (modern crypto library, used by some ransomware)
+            'libsodium.dll': 'libsodium crypto library',
+            'libsodium-23.dll': 'libsodium crypto library',
+
+            # Mbed TLS (formerly PolarSSL)
+            'mbedtls.dll': 'Mbed TLS library',
+            'mbedcrypto.dll': 'Mbed crypto library',
+
+            # LibTomCrypt
+            'libtomcrypt.dll': 'LibTomCrypt library',
+
+            # GnuTLS
+            'libgnutls.dll': 'GnuTLS library',
+            'libgcrypt.dll': 'GnuTLS crypto component',
+
+            # WolfSSL (formerly CyaSSL)
+            'wolfssl.dll': 'WolfSSL library',
+            'cyassl.dll': 'CyaSSL (old WolfSSL)',
+
+            # ChaCha20/Poly1305 implementations
+            'chacha20.dll': 'ChaCha20 cipher',
+            'poly1305.dll': 'Poly1305 MAC',
+        }
+
+        # Check if this module is a commonly abused crypto library
+        if module_name in malware_common_crypto_dlls:
+            crypto_lib_name = malware_common_crypto_dlls[module_name]
+
+            # Higher score if unsigned from non-standard location
+            if not is_signed and not is_system_dir and not is_program_files:
+                crypto_score += 7.0
+                reasons.append(f"unsigned {crypto_lib_name} from non-standard location")
+
+            # Additional score if loaded from temp/appdata/downloads
+            if is_temp or is_appdata or is_downloads:
+                crypto_score += 5.0
+                reasons.append(f"{crypto_lib_name} loaded from suspicious location")
+
+            # Check if process already shows malicious behavior
+            if process_node.high_entropy_files > 0:
+                crypto_score += 6.0
+                reasons.append(f"{crypto_lib_name} loaded by process creating encrypted files")
+
+            # Check if process has suspicious characteristics
+            if not is_signed and (process_node.suspicion_score > 30 or process_node.spawned_from_suspicious_parent):
+                crypto_score += 4.0
+                reasons.append(f"suspicious process using {crypto_lib_name}")
+
+            # Multiple crypto libraries loaded (crypto library stacking - very suspicious)
+            if len(process_node.crypto_libraries_loaded) > 0:
+                crypto_score += 5.0
+                reasons.append(f"multiple crypto libraries loaded (stacking detected)")
+
+        # Check for embedded/statically linked crypto indicators
+        # Ransomware sometimes bundles crypto libraries with obfuscated names
+        crypto_related_patterns = [
+            'aes', 'rsa', 'chacha', 'salsa', 'serpent', 'twofish',
+            'blowfish', 'rc4', 'rc6', 'des', '3des', 'sha256', 'sha512',
+            'x25519', 'ed25519', 'curve25519'
+        ]
+
+        for pattern in crypto_related_patterns:
+            if pattern in module_name and not is_signed:
+                if not is_system_dir and not is_program_files:
+                    crypto_score += 4.0
+                    reasons.append(f"unsigned module with crypto pattern: '{pattern}'")
+                    break
+
+        # Calculate total suspicion
+        suspicion_weight = location_score + signature_score + context_score + name_score + behavior_score + crypto_score
+
+        # Consider suspicious if weight is above threshold
+        is_suspicious = suspicion_weight >= 5.0
+
+        return {
+            "is_suspicious": is_suspicious,
+            "suspicion_weight": min(suspicion_weight, 20.0),  # Cap at 20
+            "reasons": reasons
+        }
 
     async def _apply_correlation_rules(self, process_node: ProcessNode) -> None:
         """Apply all correlation rules to detect ransomware patterns"""
@@ -1412,7 +1637,7 @@ class DetectionEngine(BaseTask):
             try:
                 # Print the simple process hierarchy
                 tree_str = self.process_tree.print_simple_hierarchy()
-                LogManager.get().info(f"Process Hierarchy:\n{tree_str}", source=self.task_name)
+                LogManager.get().trace(f"Process Hierarchy:\n{tree_str}", source=self.task_name)
 
                 # Wait 5 seconds before next print
                 await self.sleep(5)
