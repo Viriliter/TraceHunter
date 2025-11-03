@@ -22,9 +22,11 @@ export interface AlertDetails {
 
 export interface MonitorStatus {
   name: string;
-  status: 'active' | 'inactive' | 'error';
-  last_update: string;
+  status: 'active' | 'inactive' | 'error' | 'stale' | 'enabled' | 'disabled';
+  last_update: string | null;
   events_processed: number;
+  running?: boolean;
+  enabled_in_config?: boolean;
 }
 
 export interface MonitorEvent {

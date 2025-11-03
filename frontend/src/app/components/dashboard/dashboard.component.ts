@@ -72,7 +72,11 @@ export class DashboardComponent implements OnInit, OnDestroy {
     return this.alertService.getSeverityColor(severity);
   }
 
-  formatTime(timestamp: string): string {
+  formatTime(timestamp: string | null): string {
+    if (!timestamp) {
+      return 'Never';
+    }
+
     try {
       const date = new Date(timestamp);
       const now = new Date();
@@ -85,7 +89,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
       if (diffHours < 24) return `${diffHours}h ago`;
       return date.toLocaleDateString();
     } catch {
-      return timestamp;
+      return 'Unknown';
     }
   }
 

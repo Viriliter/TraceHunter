@@ -32,6 +32,9 @@ export class MonitoringService {
     this.initializeWebSocket();
     this.loadSystemStats();
 
+    // Load all monitors on service initialization (including page refresh)
+    this.loadAllMonitors();
+
     // Subscribe to WebSocket performance updates
     this.websocketService.performanceUpdates.subscribe({
       next: (performance) => {
@@ -44,9 +47,19 @@ export class MonitoringService {
   }
 
   private initializeWebSocket(): void {
-    // Listen for initial monitors data
+    // Listen for initial monitors data from WebSocket
+    // Only use this if we don't already have monitors loaded
     this.websocketService.initialMonitors.subscribe(monitors => {
-      this.monitorsSubject.next(monitors);
+      const currentMonitors = this.monitorsSubject.value;
+
+      // Only update if we don't have any monitors yet or if the new data is better
+      // This prevents WebSocket from clearing monitors that were loaded via HTTP
+      if (currentMonitors.length === 0 && monitors.length > 0) {
+        console.log('Setting initial monitors from WebSocket:', monitors.length);
+        this.monitorsSubject.next(monitors);
+      } else if (currentMonitors.length > 0) {
+        console.log('Skipping WebSocket initial monitors - already have', currentMonitors.length, 'monitors loaded');
+      }
     });
 
     // Listen for real-time monitor updates
@@ -54,9 +67,18 @@ export class MonitoringService {
       const currentMonitors = this.monitorsSubject.value;
       const index = currentMonitors.findIndex(m => m.name === monitor.name);
 
+      // Ensure last_update is set to current time if not provided
+      if (!monitor.last_update) {
+        monitor.last_update = new Date().toISOString();
+      }
+
       if (index !== -1) {
-        // Update existing monitor
-        currentMonitors[index] = monitor;
+        // Update existing monitor, merging with current data
+        currentMonitors[index] = {
+          ...currentMonitors[index],
+          ...monitor,
+          last_update: monitor.last_update || new Date().toISOString()
+        };
         this.monitorsSubject.next([...currentMonitors]);
       } else {
         // Add new monitor
@@ -67,6 +89,26 @@ export class MonitoringService {
     // Load fallback data if WebSocket is not connected
     this.websocketService.connectionStatus.subscribe(connected => {
       if (!connected) {
+        this.loadAllMonitors();
+      }
+    });
+  }
+
+  /**
+   * Load all monitors (active and inactive) from the backend API.
+   * This is called on page load/refresh to get the complete list of monitors.
+   */
+  loadAllMonitors(): void {
+    this.http.get<{ monitors: MonitorStatus[], total: number, active: number, enabled: number, timestamp: string }>(
+      `${this.apiUrl}/monitors/all`
+    ).subscribe({
+      next: (response) => {
+        console.log('Loaded all monitors:', response);
+        this.monitorsSubject.next(response.monitors);
+      },
+      error: (error) => {
+        console.error('Error loading all monitors:', error);
+        // Fallback to old endpoint if the new one fails
         this.loadMonitorsViaHttp();
       }
     });
@@ -124,18 +166,12 @@ export class MonitoringService {
     return [
       {
         name: 'File System Monitor',
-        status: 'active',
+        status: 'inactive',
         last_update: new Date().toISOString(),
         events_processed: 0
       },
       {
         name: 'I/O Monitor',
-        status: 'active',
-        last_update: new Date().toISOString(),
-        events_processed: 0
-      },
-      {
-        name: 'Entropy Monitor',
         status: 'inactive',
         last_update: new Date().toISOString(),
         events_processed: 0
@@ -148,7 +184,7 @@ export class MonitoringService {
       },
       {
         name: 'Process Monitor',
-        status: 'active',
+        status: 'inactive',
         last_update: new Date().toISOString(),
         events_processed: 0
       }

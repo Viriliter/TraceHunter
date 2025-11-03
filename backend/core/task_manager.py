@@ -32,6 +32,7 @@ class TaskManager:
 
         self.__tasks: dict[str, asyncio.Task] = {}
         self.__shutdown = False
+        self.__watchdog_task: Optional[asyncio.Task] = None  # Track watchdog task separately
         self._initialized = True
 
     @classmethod
@@ -65,34 +66,92 @@ class TaskManager:
     def run_forever(self) -> None:
         LogManager.get().info("Background services started.", source="TaskManager")
 
-        # Start watchdog before running the loop
+        # Start watchdog before running the loop and store the task reference
         try:
-            self.__loop.create_task(self.watchdog())
+            self.__watchdog_task = self.__loop.create_task(self.watchdog())
         except Exception as e:
             LogManager.get().error(f"Failed to start watchdog: {e}", source="TaskManager")
 
         try:
             self.__loop.run_forever()
         except Exception as e:
-            LogManager.exception(str(e), source="TaskManager")
+            LogManager.get().exception(str(e), source="TaskManager")
             self.shutdown()
 
     def shutdown(self) -> None:
         LogManager.get().info("Shutting down background services...", source="TaskManager")
 
-        # Create a future and wait for stop_all to complete
+        # Set shutdown flag to stop watchdog
+        self.__shutdown = True
+
+        # Wait for watchdog to stop first before stopping other tasks
+        if self.__watchdog_task and not self.__watchdog_task.done():
+            LogManager.get().trace("Waiting for watchdog to stop...", source="TaskManager")
+            try:
+                # Wait for watchdog to finish (it should exit quickly after __shutdown is set)
+                future = asyncio.run_coroutine_threadsafe(
+                    asyncio.wait_for(self.__watchdog_task, timeout=3.0),
+                    self.__loop
+                )
+                future.result(timeout=4.0)
+                LogManager.get().trace("Watchdog stopped successfully", source="TaskManager")
+            except asyncio.TimeoutError:
+                LogManager.get().trace("Watchdog did not stop within timeout, cancelling it", source="TaskManager")
+                self.__watchdog_task.cancel()
+            except Exception as e:
+                LogManager.get().error(f"Error waiting for watchdog: {e}", source="TaskManager")
+
+        # Now create a future and wait for stop_all to complete
         future = asyncio.run_coroutine_threadsafe(self.stop_all(), self.__loop)
 
+        graceful_shutdown = False
         try:
             # Wait for stop_all to complete (with timeout)
             future.result(timeout=SHUTDOWN_TIMEOUT)
+            graceful_shutdown = True
+            LogManager.get().info("All tasks stopped gracefully.", source="TaskManager")
         except TimeoutError:
-            LogManager.get().error(f"Error during shutdown: Timeout after {SHUTDOWN_TIMEOUT} seconds", source="TaskManager")
+            LogManager.get().error(f"Shutdown timeout after {SHUTDOWN_TIMEOUT} seconds. Forcing task cancellation...", source="TaskManager")
+            # Force cancel all remaining tasks
+            self._force_cancel_all_tasks()
         except Exception as e:
             LogManager.get().error(f"Error during shutdown: {type(e).__name__}: {e}", source="TaskManager")
+            # Force cancel all remaining tasks on error
+            self._force_cancel_all_tasks()
         finally:
+            # Give cancelled tasks a moment to finish
+            if not graceful_shutdown:
+                import time
+                time.sleep(0.5)
+
             # Now stop the loop
             self.__loop.call_soon_threadsafe(self.__loop.stop)
+
+            # Wait for loop to stop
+            timeout_counter = 0
+            while self.__loop.is_running() and timeout_counter < 50:  # Max 5 seconds
+                import time
+                time.sleep(0.1)
+                timeout_counter += 1
+
+            if self.__loop.is_running():
+                LogManager.get().warning("Event loop did not stop gracefully", source="TaskManager")
+
+    def _force_cancel_all_tasks(self) -> None:
+        """Forcefully cancel all remaining tasks (used during emergency shutdown)"""
+        LogManager.get().warning(f"Force cancelling {len(self.__tasks)} remaining tasks...", source="TaskManager")
+
+        for task_name, task in list(self.__tasks.items()):
+            try:
+                if not task.done():
+                    task.cancel()
+                    LogManager.get().debug(f"Cancelled task: {task_name}", source="TaskManager")
+            except Exception as e:
+                LogManager.get().error(f"Error cancelling task '{task_name}': {e}", source="TaskManager")
+
+        # Clear the task dictionary
+        self.__tasks.clear()
+        LogManager.get().info("All tasks forcefully cancelled.", source="TaskManager")
 
     def submit_to_executor(self, executor, fn: Callable) -> None:
         executor.submit(fn, self.__tasks)
@@ -191,6 +250,36 @@ class TaskManager:
                 pass
         self.__tasks.clear()
 
+    def get_all_task_names(self):
+        """Get list of all currently running task names."""
+        return list(self.__tasks.keys())
+
+    def is_task_running(self, task_name: str) -> bool:
+        """Check if a task is currently running."""
+        task = self.__tasks.get(task_name)
+        if task is None:
+            return False
+        return not task.done()
+
+    def get_task_status(self, task_name: str) -> dict:
+        """Get detailed status of a specific task."""
+        task = self.__tasks.get(task_name)
+        if task is None:
+            return {
+                "name": task_name,
+                "status": "not_running",
+                "running": False,
+                "done": True
+            }
+
+        return {
+            "name": task_name,
+            "status": "running" if not task.done() else "stopped",
+            "running": not task.done(),
+            "done": task.done(),
+            "cancelled": task.cancelled() if task.done() else False
+        }
+
     async def stop_all(self, timeout: float = 10.0) -> None:
         """Gracefully stop all tasks."""
         LogManager.get().info("Stopping all tasks...", source="TaskManager")
@@ -218,13 +307,37 @@ class TaskManager:
 
     async def watchdog(self):
         """Monitor tasks and automatically restart core tasks if they exit unexpectedly"""
-        while not self.__shutdown:
-            await asyncio.sleep(5)
-            exited_tasks = []
+        LogManager.get().debug("Watchdog started", source="TaskManager")
 
-            for name, task in self.__tasks.items():
-                if task.done():
-                    # Check if task exited with an exception
+        while not self.__shutdown:
+            try:
+                # Use interruptible sleep by waiting for shutdown flag with timeout
+                # This allows immediate exit when shutdown is requested
+                try:
+                    await asyncio.wait_for(
+                        asyncio.Event().wait(),  # Wait forever (or until cancelled)
+                        timeout=5.0  # But timeout after 5 seconds to check tasks
+                    )
+                except asyncio.TimeoutError:
+                    pass  # Timeout is expected - time to check tasks
+
+                # Check shutdown flag again after sleep
+                if self.__shutdown:
+                    break
+
+                # Create a snapshot of tasks to avoid dictionary size change during iteration
+                tasks_snapshot = list(self.__tasks.items())
+
+                for name, task in tasks_snapshot:
+                    # Skip if task was already removed from tracking (e.g., by stop() method)
+                    if name not in self.__tasks:
+                        continue
+
+                    # Skip if task is still running
+                    if not task.done():
+                        continue
+
+                    # Task has exited - check if it exited with an exception
                     try:
                         exception = task.exception()
                         if exception:
@@ -239,46 +352,105 @@ class TaskManager:
                     except Exception as e:
                         LogManager.get().error(f"Error checking task '{name}': {e}", source="TaskManager")
 
-                    exited_tasks.append(name)
+                    # Double-check task still exists before processing (might have been removed by stop())
+                    if name not in self.__tasks:
+                        LogManager.get().trace(f"Task '{name}' already removed from tracking", source="TaskManager")
+                        continue
 
-            # Process exited tasks
-            for name in exited_tasks:
-                # Remove from tracking first
-                self.__tasks.pop(name, None)
+                    # Check if it's a core task that should be restarted
+                    from backend.core.session_manager import SessionManager
+                    session_manager = SessionManager.get()
 
-                # Check if it's a core task that should be restarted
-                from backend.core.session_manager import SessionManager
-                session_manager = SessionManager.get()
+                    if session_manager.is_core_task(name):
+                        # Remove from tracking before attempting restart
+                        self.__tasks.pop(name, None)
 
-                if session_manager.is_core_task(name):
-                    LogManager.get().warning(
-                        f"Core task '{name}' terminated unexpectedly. Attempting to restart...",
-                        source="TaskManager"
-                    )
-
-                    try:
-                        # Restart the core task
-                        restart_success = await session_manager.restart_core_task(name)
-
-                        if restart_success:
-                            LogManager.get().info(
-                                f"Core task '{name}' successfully restarted",
-                                source="TaskManager"
-                            )
-                        else:
-                            LogManager.get().error(
-                                f"Failed to restart core task '{name}'",
-                                source="TaskManager"
-                            )
-                    except Exception as e:
-                        LogManager.get().error(
-                            f"Exception while restarting core task '{name}': {e}",
+                        LogManager.get().warning(
+                            f"Task '{name}' terminated unexpectedly. Attempting to restart...",
                             source="TaskManager"
                         )
-                else:
-                    LogManager.get().info(
-                        f"Non-core task '{name}' exited and will not be restarted",
-                        source="TaskManager"
-                    )
+
+                        try:
+                            # Restart the core task
+                            restart_success = await session_manager.restart_core_task(name)
+
+                            if restart_success:
+                                LogManager.get().info(
+                                    f"Task '{name}' successfully restarted",
+                                    source="TaskManager"
+                                )
+                            else:
+                                LogManager.get().error(
+                                    f"Failed to restart task '{name}'",
+                                    source="TaskManager"
+                                )
+                        except Exception as e:
+                            LogManager.get().error(
+                                f"Exception while restarting core task '{name}': {e}",
+                                source="TaskManager"
+                            )
+                    else:
+                        # Non-core task - just remove from tracking and log
+                        self.__tasks.pop(name, None)
+                        LogManager.get().info(
+                            f"Task '{name}' exited and will not be restarted",
+                            source="TaskManager"
+                        )
+
+            except asyncio.CancelledError:
+                LogManager.get().debug("Watchdog cancelled", source="TaskManager")
+                break
+            except Exception as e:
+                LogManager.get().error(f"Error in watchdog loop: {type(e).__name__}: {e}", source="TaskManager")
+                # Don't crash watchdog on errors, just log and continue
+                await asyncio.sleep(0.1)  # Brief pause before retrying
 
         LogManager.get().debug("Watchdog stopped", source="TaskManager")
+
+    def get_all_task_statuses(self) -> dict:
+        """
+        Get status of all tasks including monitors from SessionManager.
+        Returns comprehensive status information for active and inactive tasks.
+        """
+        from backend.core.session_manager import SessionManager
+        from backend.core.configuration_manager import ConfigurationManager
+
+        session_manager = SessionManager.get()
+        config = ConfigurationManager.get()
+
+        all_statuses = {}
+
+        # Get all available monitors from SessionManager
+        available_monitors = session_manager.get_available_monitor_names()
+
+        for monitor_name in available_monitors:
+            is_running = self.is_task_running(monitor_name)
+            is_enabled = config.is_task_enabled(monitor_name)
+
+            if is_running:
+                # Get detailed task status
+                task_status = self.get_task_status(monitor_name)
+                monitor_data = session_manager.get_monitor_status(monitor_name) or {}
+
+                all_statuses[monitor_name] = {
+                    **task_status,
+                    "enabled_in_config": is_enabled,
+                    "events_processed": monitor_data.get("events_processed", 0),
+                    "last_update": monitor_data.get("last_update", None)
+                }
+            else:
+                all_statuses[monitor_name] = {
+                    "name": monitor_name,
+                    "status": "enabled" if is_enabled else "disabled",
+                    "running": False,
+                    "enabled_in_config": is_enabled,
+                    "events_processed": 0,
+                    "last_update": None
+                }
+
+        # Also include running tasks that might not be monitors
+        for task_name in self.get_all_task_names():
+            if task_name not in all_statuses:
+                all_statuses[task_name] = self.get_task_status(task_name)
+
+        return all_statuses
