@@ -1812,28 +1812,44 @@ class DetectionEngine(BaseTask):
         return max(min_multiplier, min(multiplier, 1.0))
 
     def _update_threat_level_by_score(self, process_node: ProcessNode, effective_score: float) -> None:
-        """Update threat level based on effective suspicion score"""
+        """
+        Update threat level based on effective suspicion score with detailed severity labels.
+
+        Severity Levels:
+        - Critical (90+): Immediate ransomware activity detected
+        - High (70-89): Strong indicators of malicious behavior
+        - Medium (50-69): Suspicious activity requiring investigation
+        - Low-Medium (30-49): Minor suspicious indicators
+        - Low (0-29): Normal or minimal risk behavior
+
+        Note: Scores above 100 are treated as Critical (100+)
+        """
+        old_level = process_node.threat_level
+
         if effective_score >= 90:
             process_node.threat_level = "Critical"
+            severity_label = "Critical - Ransomware Activity"
         elif effective_score >= 70:
             process_node.threat_level = "High"
-        elif effective_score >= 40:
+            severity_label = "High - Malicious Behavior"
+        elif effective_score >= 50:
             process_node.threat_level = "Medium"
+            severity_label = "Medium - Suspicious Activity"
+        elif effective_score >= 30:
+            process_node.threat_level = "Low-Medium"
+            severity_label = "Low-Medium - Minor Indicators"
         else:
             process_node.threat_level = "Low"
+            severity_label = "Low - Normal Behavior"
 
-    def _update_threat_level(self, process_node: ProcessNode) -> None:
-        """Update threat level based on suspicion score"""
-        score = process_node.suspicion_score
-
-        if score >= 90:
-            process_node.threat_level = "Critical"
-        elif score >= 70:
-            process_node.threat_level = "High"
-        elif score >= 40:
-            process_node.threat_level = "Medium"
-        else:
-            process_node.threat_level = "Low"
+        # Log threat level changes for important transitions
+        if old_level != process_node.threat_level and process_node.threat_level in ["Critical", "High", "Medium"]:
+            LogManager.get().warning(
+                f"Threat level changed for {process_node.name} (PID: {process_node.pid}): "
+                f"{old_level} -> {process_node.threat_level} [{severity_label}] "
+                f"(Effective Score: {effective_score:.1f}, Raw Score: {process_node.suspicion_score:.1f})",
+                source=self.task_name
+            )
 
     async def _generate_alert(self, process_node: ProcessNode, effective_score: float, categories: Set[RuleCategory]) -> None:
         """Generate an alert event for suspicious process"""
