@@ -3,7 +3,21 @@
     <div>
       <h2>Settings</h2>
       <p class="subtitle">Configure ransomware detection and monitoring settings</p>
+      <p class="notice">This section contains advanced options. Changes may affect system stability; some settings require a system restart.</p>
     </div>
+  </div>
+
+  <div *ngIf="isLoading" class="loading-overlay">
+    <div class="spinner"></div>
+    <p>Loading settings...</p>
+  </div>
+
+  <div *ngIf="saveMessage" class="alert alert-success">
+    {{ saveMessage }}
+  </div>
+
+  <div *ngIf="saveError" class="alert alert-error">
+    {{ saveError }}
   </div>
 
   <div class="settings-content">
@@ -13,47 +27,74 @@
       <div class="settings-card">
         <div class="setting-item">
           <div class="setting-info">
-            <label class="setting-label">Real-time Protection</label>
-            <p class="setting-description">Enable continuous monitoring for ransomware activity</p>
+            <label class="setting-label">Auto Response</label>
+            <p class="setting-description">Automatically respond to detected threats</p>
           </div>
           <label class="toggle">
-            <input type="checkbox" [(ngModel)]="settings.realtimeProtection">
+            <input type="checkbox" [(ngModel)]="config.response!.auto_response_enabled">
             <span class="toggle-slider"></span>
           </label>
         </div>
 
         <div class="setting-item">
           <div class="setting-info">
-            <label class="setting-label">Auto Quarantine</label>
-            <p class="setting-description">Automatically isolate suspicious files</p>
+            <label class="setting-label">Machine Learning</label>
+            <p class="setting-description">Enable machine learning-based detection</p>
           </div>
           <label class="toggle">
-            <input type="checkbox" [(ngModel)]="settings.autoQuarantine">
+            <input type="checkbox" [(ngModel)]="config.detection!.enable_machine_learning">
             <span class="toggle-slider"></span>
           </label>
         </div>
 
         <div class="setting-item">
           <div class="setting-info">
-            <label class="setting-label">Process Termination</label>
-            <p class="setting-description">Automatically terminate malicious processes</p>
+            <label class="setting-label">Entropy Threshold</label>
+            <p class="setting-description">Files with entropy above this value are flagged (0-8)</p>
           </div>
-          <label class="toggle">
-            <input type="checkbox" [(ngModel)]="settings.processTermination">
-            <span class="toggle-slider"></span>
-          </label>
+          <input type="number" class="setting-input"
+                 [(ngModel)]="config.detection!.entropy_threshold"
+                 min="0" max="8" step="0.1">
         </div>
 
         <div class="setting-item">
           <div class="setting-info">
-            <label class="setting-label">Sensitivity Level</label>
-            <p class="setting-description">Detection sensitivity threshold</p>
+            <label class="setting-label">File Operation Threshold</label>
+            <p class="setting-description">Number of file operations per second to trigger alert</p>
           </div>
-          <select class="setting-select" [(ngModel)]="settings.sensitivityLevel">
-            <option value="low">Low</option>
-            <option value="medium">Medium</option>
-            <option value="high">High</option>
-          </select>
+          <input type="number" class="setting-input"
+                 [(ngModel)]="config.detection!.file_operation_threshold"
+                 min="1" step="1">
+        </div>
+
+        <div class="setting-item">
+          <div class="setting-info">
+            <label class="setting-label">Rapid Deletion Threshold</label>
+            <p class="setting-description">Number of deletions in time window to trigger alert</p>
+          </div>
+          <input type="number" class="setting-input"
+                 [(ngModel)]="config.detection!.rapid_deletion_threshold"
+                 min="1" step="1">
+        </div>
+
+        <div class="setting-item">
+          <div class="setting-info">
+            <label class="setting-label">Time Window (seconds)</label>
+            <p class="setting-description">Time window for behavioral analysis</p>
+          </div>
+          <input type="number" class="setting-input"
+                 [(ngModel)]="config.detection!.time_window_seconds"
+                 min="1" step="1">
+        </div>
+
+        <div class="setting-item">
+          <div class="setting-info">
+            <label class="setting-label">Alert Score Threshold</label>
+            <p class="setting-description">Suspicion score threshold to generate alerts (0-100)</p>
+          </div>
+          <input type="number" class="setting-input"
+                 [(ngModel)]="config.detection!.suspicion_score_alert_threshold"
+                 min="0" max="100" step="1">
         </div>
       </div>
     </div>
@@ -65,10 +106,12 @@
         <div class="setting-item">
           <div class="setting-info">
             <label class="setting-label">File System Monitor</label>
-            <p class="setting-description">Monitor file system changes</p>
+            <p class="setting-description">{{ getTaskDescription('FilesystemMonitor') }}</p>
           </div>
           <label class="toggle">
-            <input type="checkbox" [(ngModel)]="settings.monitors.filesystem">
+            <input type="checkbox"
+                   [checked]="getTaskEnabled('FilesystemMonitor')"
+                   (change)="setTaskEnabled('FilesystemMonitor', $any($event.target).checked)">
             <span class="toggle-slider"></span>
           </label>
         </div>
@@ -76,21 +119,25 @@
         <div class="setting-item">
           <div class="setting-info">
             <label class="setting-label">I/O Monitor</label>
-            <p class="setting-description">Track disk input/output operations</p>
+            <p class="setting-description">{{ getTaskDescription('IOMonitor') }}</p>
           </div>
           <label class="toggle">
-            <input type="checkbox" [(ngModel)]="settings.monitors.io">
+            <input type="checkbox"
+                   [checked]="getTaskEnabled('IOMonitor')"
+                   (change)="setTaskEnabled('IOMonitor', $any($event.target).checked)">
             <span class="toggle-slider"></span>
           </label>
         </div>
 
         <div class="setting-item">
           <div class="setting-info">
-            <label class="setting-label">Entropy Monitor</label>
-            <p class="setting-description">Analyze file entropy for encryption detection</p>
+            <label class="setting-label">Performance Monitor</label>
+            <p class="setting-description">{{ getTaskDescription('PerformanceMonitor') }}</p>
           </div>
           <label class="toggle">
-            <input type="checkbox" [(ngModel)]="settings.monitors.entropy">
+            <input type="checkbox"
+                   [checked]="getTaskEnabled('PerformanceMonitor')"
+                   (change)="setTaskEnabled('PerformanceMonitor', $any($event.target).checked)">
             <span class="toggle-slider"></span>
           </label>
         </div>
@@ -98,10 +145,12 @@
         <div class="setting-item">
           <div class="setting-info">
             <label class="setting-label">Registry Monitor</label>
-            <p class="setting-description">Monitor Windows registry changes</p>
+            <p class="setting-description">{{ getTaskDescription('RegistryMonitor') }}</p>
           </div>
           <label class="toggle">
-            <input type="checkbox" [(ngModel)]="settings.monitors.registry">
+            <input type="checkbox"
+                   [checked]="getTaskEnabled('RegistryMonitor')"
+                   (change)="setTaskEnabled('RegistryMonitor', $any($event.target).checked)">
             <span class="toggle-slider"></span>
           </label>
         </div>
@@ -109,51 +158,122 @@
         <div class="setting-item">
           <div class="setting-info">
             <label class="setting-label">Process Monitor</label>
-            <p class="setting-description">Track process creation and behavior</p>
+            <p class="setting-description">{{ getTaskDescription('ProcessMonitor') }}</p>
           </div>
           <label class="toggle">
-            <input type="checkbox" [(ngModel)]="settings.monitors.process">
+            <input type="checkbox"
+                   [checked]="getTaskEnabled('ProcessMonitor')"
+                   (change)="setTaskEnabled('ProcessMonitor', $any($event.target).checked)">
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-item">
+          <div class="setting-info">
+            <label class="setting-label">Test Monitor</label>
+            <p class="setting-description">{{ getTaskDescription('TestMonitor') }}</p>
+          </div>
+          <label class="toggle">
+            <input type="checkbox"
+                   [checked]="getTaskEnabled('TestMonitor')"
+                   (change)="setTaskEnabled('TestMonitor', $any($event.target).checked)">
             <span class="toggle-slider"></span>
           </label>
         </div>
       </div>
     </div>
 
-    <!-- Notification Settings -->
+    <!-- Logging Settings -->
     <div class="settings-section">
-      <h3 class="section-title">Notifications</h3>
+      <h3 class="section-title">Logging Configuration</h3>
       <div class="settings-card">
         <div class="setting-item">
           <div class="setting-info">
-            <label class="setting-label">Desktop Notifications</label>
-            <p class="setting-description">Show system notifications for alerts</p>
+            <label class="setting-label">Console Logging</label>
+            <p class="setting-description">Enable logging to console output</p>
           </div>
           <label class="toggle">
-            <input type="checkbox" [(ngModel)]="settings.notifications.desktop">
+            <input type="checkbox" [(ngModel)]="config.logging!.console!.enabled">
             <span class="toggle-slider"></span>
           </label>
         </div>
 
         <div class="setting-item">
           <div class="setting-info">
-            <label class="setting-label">Email Alerts</label>
-            <p class="setting-description">Send email notifications for critical alerts</p>
+            <label class="setting-label">File Logging</label>
+            <p class="setting-description">Enable logging to file</p>
           </div>
           <label class="toggle">
-            <input type="checkbox" [(ngModel)]="settings.notifications.email">
+            <input type="checkbox" [(ngModel)]="config.logging!.file!.enabled">
             <span class="toggle-slider"></span>
           </label>
         </div>
 
         <div class="setting-item">
           <div class="setting-info">
-            <label class="setting-label">Sound Alerts</label>
-            <p class="setting-description">Play sound for new alerts</p>
+            <label class="setting-label">Log Level</label>
+            <p class="setting-description">Minimum log level to record (0=TRACE, 1=DEBUG, 2=INFO, 3=WARNING, 4=ERROR)</p>
           </div>
-          <label class="toggle">
-            <input type="checkbox" [(ngModel)]="settings.notifications.sound">
-            <span class="toggle-slider"></span>
-          </label>
+          <input type="number" class="setting-input"
+                 [(ngModel)]="config.logging!.level"
+                 min="0" max="4" step="1">
+        </div>
+
+        <div class="setting-item">
+          <div class="setting-info">
+            <label class="setting-label">Log File Path</label>
+            <p class="setting-description">Path to log file</p>
+          </div>
+          <input type="text" class="setting-input"
+                 [(ngModel)]="config.logging!.file!.path">
+        </div>
+
+        <div class="setting-item">
+          <div class="setting-info">
+            <label class="setting-label">Max Log File Size (MB)</label>
+            <p class="setting-description">Maximum size of log file before rotation</p>
+          </div>
+          <input type="number" class="setting-input"
+                 [(ngModel)]="config.logging!.file!.max_size_mb"
+                 min="1" step="1">
+        </div>
+
+        <div class="setting-item">
+          <div class="setting-info">
+            <label class="setting-label">Backup Count</label>
+            <p class="setting-description">Number of rotated log files to keep</p>
+          </div>
+          <input type="number" class="setting-input"
+                 [(ngModel)]="config.logging!.file!.backup_count"
+                 min="1" step="1">
+        </div>
+      </div>
+    </div>
+
+    <!-- Whitelist Settings -->
+    <div class="settings-section">
+      <h3 class="section-title">Whitelist Configuration</h3>
+      <div class="settings-card">
+        <div class="setting-item-full">
+          <div class="setting-info">
+            <label class="setting-label">Whitelisted Processes</label>
+            <p class="setting-description">Processes that are excluded from monitoring (one per line)</p>
+          </div>
+          <textarea class="setting-textarea"
+                    [ngModel]="config.whitelist?.processes?.join('\n')"
+                    (ngModelChange)="updateWhitelistProcesses($event)"
+                    rows="6"></textarea>
+        </div>
+
+        <div class="setting-item-full">
+          <div class="setting-info">
+            <label class="setting-label">Whitelisted Directories</label>
+            <p class="setting-description">Directories that are excluded from monitoring (one per line)</p>
+          </div>
+          <textarea class="setting-textarea"
+                    [ngModel]="config.whitelist?.directories?.join('\n')"
+                    (ngModelChange)="updateWhitelistDirectories($event)"
+                    rows="6"></textarea>
         </div>
       </div>
     </div>
@@ -161,14 +281,14 @@
 
   <!-- Actions -->
   <div class="settings-actions">
-    <button class="btn btn-primary" (click)="saveSettings()">
+    <button class="btn btn-primary" (click)="saveSettings()" [disabled]="isLoading">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
           d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4" />
       </svg>
-      Save Settings
+      {{ isLoading ? 'Saving...' : 'Save Settings' }}
     </button>
-    <button class="btn btn-secondary" (click)="resetSettings()">
+    <button class="btn btn-secondary" (click)="resetSettings()" [disabled]="isLoading">
       Reset to Defaults
     </button>
   </div>

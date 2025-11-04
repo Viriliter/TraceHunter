@@ -1,11 +1,11 @@
 @echo off
 REM ========================================
-REM Ransomware Detector - Server Starter
+REM TraceHunter - Server Starter
 REM ========================================
 REM This script initiates both backend and frontend servers
 
 echo ========================================
-echo Ransomware Detector Server Starter
+echo TraceHunter Server Starter
 echo ========================================
 echo.
 

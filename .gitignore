@@ -13,3 +13,7 @@ logs/
 *.log
 
 /.idea
+/frontend/node_modules
+/frontend/dist
+/frontend/.angular
+frontend/package-lock.json

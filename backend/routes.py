@@ -1,4 +1,6 @@
 from datetime import datetime
+import os
+import yaml
 
 from flask import Blueprint, render_template, jsonify, Flask, make_response
 from flask_socketio import SocketIO, emit
@@ -17,6 +19,24 @@ main_bp = Blueprint("main", __name__)
 alerts_store = []  # Could be updated via Redis events
 monitor_stats = {}  # Store monitor statistics
 performance_data = {}  # Store latest performance metrics
+
+# Path to default configuration file
+DEFAULT_CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'default-config.yaml')
+
+def load_default_config():
+    """Load default configuration from YAML file"""
+    try:
+        with open(DEFAULT_CONFIG_PATH, 'r') as f:
+            return yaml.safe_load(f)
+    except FileNotFoundError:
+        LogManager().error(f"Default configuration file not found at {DEFAULT_CONFIG_PATH}")
+        return None
+    except yaml.YAMLError as e:
+        LogManager().error(f"Error parsing default configuration YAML: {e}")
+        return None
+    except Exception as e:
+        LogManager().error(f"Error loading default configuration: {e}")
+        return None
 
 @main_bp.route("/")
 def index():
@@ -122,6 +142,133 @@ def get_performance():
         "network": {"sent": 0, "received": 0, "bandwidth": 0},
         "timestamp": ""
     })
+
+@main_bp.route("/api/config", methods=["GET"])
+def get_config():
+    """Get current configuration settings"""
+    try:
+        config = ConfigurationManager.get()
+        config_data = config.get_all()
+        return jsonify({
+            "success": True,
+            "config": config_data
+        })
+    except Exception as e:
+        LogManager().error(f"Error fetching configuration: {e}")
+        return jsonify({
+            "success": False,
+            "error": str(e)
+        }), 500
+
+@main_bp.route("/api/config", methods=["PUT"])
+def update_config():
+    """Update configuration settings"""
+    try:
+        from flask import request
+        data = request.get_json()
+
+        if not data:
+            return jsonify({
+                "success": False,
+                "error": "No data provided"
+            }), 400
+
+        config = ConfigurationManager.get()
+
+        # Update configuration with new values
+        for key, value in data.items():
+            if isinstance(value, dict):
+                # Handle nested dictionaries
+                for subkey, subvalue in value.items():
+                    if isinstance(subvalue, dict):
+                        # Handle deeply nested dictionaries (e.g., tasks.FilesystemMonitor.enabled)
+                        for subsubkey, subsubvalue in subvalue.items():
+                            config.set_value(f"{key}.{subkey}.{subsubkey}", subsubvalue, save=False)
+                    else:
+                        config.set_value(f"{key}.{subkey}", subvalue, save=False)
+            else:
+                config.set_value(key, value, save=False)
+
+        # Save all changes at once
+        success = config.save_configuration()
+
+        if success:
+            LogManager().info("Configuration updated successfully")
+            return jsonify({
+                "success": True,
+                "message": "Configuration updated successfully"
+            })
+        else:
+            return jsonify({
+                "success": False,
+                "error": "Failed to save configuration"
+            }), 500
+
+    except Exception as e:
+        LogManager().error(f"Error updating configuration: {e}")
+        return jsonify({
+            "success": False,
+            "error": str(e)
+        }), 500
+
+@main_bp.route("/api/config/defaults", methods=["GET"])
+def get_default_config():
+    """Get default configuration settings from YAML file"""
+    defaults = load_default_config()
+
+    if defaults is None:
+        return jsonify({
+            "success": False,
+            "error": "Failed to load default configuration file"
+        }), 500
+
+    return jsonify({
+        "success": True,
+        "defaults": defaults
+    })
+
+@main_bp.route("/api/config/reset", methods=["POST"])
+def reset_config():
+    """Reset configuration to defaults"""
+    try:
+        config = ConfigurationManager.get()
+
+        # Get defaults
+        defaults = get_default_config().get_json()["defaults"]
+
+        # Update configuration with defaults
+        for key, value in defaults.items():
+            if isinstance(value, dict):
+                for subkey, subvalue in value.items():
+                    if isinstance(subvalue, dict):
+                        for subsubkey, subsubvalue in subvalue.items():
+                            config.set_value(f"{key}.{subkey}.{subsubkey}", subsubvalue, save=False)
+                    else:
+                        config.set_value(f"{key}.{subkey}", subvalue, save=False)
+            else:
+                config.set_value(key, value, save=False)
+
+        # Save all changes
+        success = config.save_configuration()
+
+        if success:
+            LogManager().info("Configuration reset to defaults")
+            return jsonify({
+                "success": True,
+                "message": "Configuration reset to defaults successfully"
+            })
+        else:
+            return jsonify({
+                "success": False,
+                "error": "Failed to save configuration"
+            }), 500
+
+    except Exception as e:
+        LogManager().error(f"Error resetting configuration: {e}")
+        return jsonify({
+            "success": False,
+            "error": str(e)
+        }), 500
 
 @main_bp.route("/api/process-tree")
 def get_process_tree():
@@ -292,6 +439,10 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
         LogManager().trace("Client connected to WebSocket")
         emit('connection_response', {'status': 'connected'})
 
+        # Send initial performance data if available
+        if performance_data:
+            emit('performance_update', performance_data)
+
     @socketio.on('disconnect')
     def handle_disconnect():
         """Handle client disconnection"""
@@ -302,4 +453,18 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
         """Send initial data when client connects"""
         emit('initial_alerts', alerts_store)
         emit('initial_monitors', list(monitor_stats.values()))
+
+        # Also send initial performance data
+        if performance_data:
+            emit('performance_update', performance_data)
+        else:
+            # Send default performance data if none available
+            emit('performance_update', {
+                "cpu": {"usage": 0, "cores": 0},
+                "memory": {"used": 0, "total": 0, "percentage": 0},
+                "disk": {"read": 0, "write": 0, "usage": 0},
+                "network": {"sent": 0, "received": 0, "bandwidth": 0},
+                "timestamp": datetime.now().isoformat()
+            })
+
         LogManager().trace(f"Initial data sent: {len(alerts_store)} alerts, {len(monitor_stats)} monitors")

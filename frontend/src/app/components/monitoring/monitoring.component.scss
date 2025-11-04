@@ -70,6 +70,14 @@
 
 .monitors-section {
   margin-bottom: 3rem;
+
+  &.inactive-system {
+    min-height: 300px;
+    background: rgba(255, 255, 255, 0.03);
+    border-radius: 12px;
+    padding: 1.5rem;
+    border: 1px solid var(--border-color);
+  }
 }
 
 .monitors-grid {
@@ -154,6 +162,11 @@
     color: var(--text-secondary);
   }
 
+  &.disabled {
+    background: rgba(148, 163, 184, 0.1);
+    color: var(--text-secondary);
+  }
+
   &.error {
     background: rgba(239, 68, 68, 0.1);
     color: var(--danger-color);
@@ -225,6 +238,14 @@
 
 .performance-section {
   margin-bottom: 2rem;
+
+  &.inactive-system {
+    min-height: 250px;
+    background: rgba(255, 255, 255, 0.03);
+    border-radius: 12px;
+    padding: 1.5rem;
+    border: 1px solid var(--border-color);
+  }
 }
 
 .performance-grid {
@@ -276,6 +297,30 @@
   background: linear-gradient(90deg, var(--primary-color), var(--secondary-color));
   border-radius: 4px;
   transition: width 0.3s ease, background 0.3s ease;
+}
+
+.inactive-message {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 3rem 2rem;
+  color: var(--text-secondary);
+  text-align: center;
+  min-height: 200px;
+
+  svg {
+    width: 64px;
+    height: 64px;
+    margin-bottom: 1rem;
+    opacity: 0.5;
+  }
+
+  p {
+    font-size: 1.125rem;
+    font-weight: 500;
+    margin: 0;
+  }
 }
 
 // Responsive Design

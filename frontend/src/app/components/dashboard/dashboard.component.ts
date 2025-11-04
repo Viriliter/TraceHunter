@@ -2,7 +2,9 @@ import { Component, OnInit, OnDestroy, ChangeDetectorRef, NgZone } from '@angula
 import { NgClass } from '@angular/common';
 import { AlertService } from '../../services/alert.service';
 import { MonitoringService } from '../../services/monitoring.service';
+import { WebsocketService } from '../../services/websocket.service';
 import { Alert, SystemStats, MonitorStatus, SystemPerformance } from '../../models/alert.model';
+import { Subscription } from 'rxjs';
 
 @Component({
   selector: 'app-dashboard',
@@ -16,15 +18,21 @@ export class DashboardComponent implements OnInit, OnDestroy {
   monitors: MonitorStatus[] = [];
   recentAlerts: Alert[] = [];
   performance?: SystemPerformance;
+  isSystemActive = false;
+  private subscriptions: Subscription[] = [];
 
   constructor(
     private alertService: AlertService,
     private monitoringService: MonitoringService,
+    private websocketService: WebsocketService,
     private cdr: ChangeDetectorRef,
     private ngZone: NgZone
   ) {}
 
   ngOnInit(): void {
+    // Subscribe to connection status FIRST to get initial state
+    this.subscribeToConnectionStatus();
+
     this.loadSystemStats();
     this.loadMonitors();
     this.subscribeToAlerts();
@@ -32,7 +40,24 @@ export class DashboardComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
-    // Cleanup handled by Angular automatically
+    // Cleanup subscriptions
+    this.subscriptions.forEach(sub => sub.unsubscribe());
+  }
+
+  private subscribeToConnectionStatus(): void {
+    const connectionSub = this.websocketService.connectionStatus.subscribe(connected => {
+      this.ngZone.run(() => {
+        this.isSystemActive = connected;
+
+        // Reset performance to default values when system becomes inactive
+        if (!connected) {
+          this.performance = this.getDefaultPerformance();
+        }
+
+        this.cdr.detectChanges();
+      });
+    });
+    this.subscriptions.push(connectionSub);
   }
 
   private loadSystemStats(): void {
@@ -66,6 +91,31 @@ export class DashboardComponent implements OnInit, OnDestroy {
         this.cdr.detectChanges();
       });
     });
+  }
+
+  private getDefaultPerformance(): SystemPerformance {
+    return {
+      cpu: {
+        usage: 0,
+        cores: 0
+      },
+      memory: {
+        used: 0,
+        total: 0,
+        percentage: 0
+      },
+      disk: {
+        read: 0,
+        write: 0,
+        usage: 0
+      },
+      network: {
+        received: 0,
+        sent: 0,
+        bandwidth: 0
+      },
+      timestamp: new Date().toISOString()
+    };
   }
 
   getSeverityColor(severity: string): string {
@@ -111,5 +161,16 @@ export class DashboardComponent implements OnInit, OnDestroy {
     if (percentage >= 80) return '#ef4444';
     if (percentage >= 60) return '#f59e0b';
     return '#10b981';
+  }
+
+  getNetworkPercentage(): number {
+    if (!this.performance?.network) return 0;
+    const bandwidth = this.performance.network.bandwidth;
+    const received = this.performance.network.received;
+
+    // If bandwidth is 0 or not available, return 0 to avoid division by zero
+    if (!bandwidth || bandwidth === 0) return 0;
+
+    return (received / bandwidth) * 100;
   }
 }

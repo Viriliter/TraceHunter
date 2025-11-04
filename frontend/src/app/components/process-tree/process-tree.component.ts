@@ -107,7 +107,7 @@ export class ProcessTreeComponent implements OnInit, OnDestroy {
         this.loading = false;
       },
       error: (err) => {
-        this.error = 'Failed to load process tree: ' + err.message;
+        this.error = 'Failed to load process tree';
         this.loading = false;
         console.error('Error loading process tree:', err);
       }

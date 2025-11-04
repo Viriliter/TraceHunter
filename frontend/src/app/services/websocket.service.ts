@@ -1,13 +1,13 @@
 import { Injectable } from '@angular/core';
 import { io, Socket } from 'socket.io-client';
-import { Observable, Subject } from 'rxjs';
+import { Observable, Subject, BehaviorSubject } from 'rxjs';
 
 @Injectable({
   providedIn: 'root'
 })
 export class WebsocketService {
   private socket: Socket;
-  private connectionStatus$ = new Subject<boolean>();
+  private connectionStatus$ = new BehaviorSubject<boolean>(false);
 
   // Subjects for different event types
   private newAlert$ = new Subject<any>();

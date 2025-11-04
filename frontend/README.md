@@ -58,7 +58,7 @@ The frontend will be available at: http://localhost:4200
 
 Navigate to: http://localhost:4200
 
-You should see the Ransomware Detector dashboard!
+You should see the TraceHunter dashboard!
 
 ## What Has Been Created
 

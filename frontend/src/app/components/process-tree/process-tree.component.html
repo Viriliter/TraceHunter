@@ -59,7 +59,7 @@
     </div>
     <div class="filter-group">
       <label for="threat-filter">Min Threat Level:</label>
-      <select id="threat-filter" [(ngModel)]="minThreatLevel" (change)="onFilterChange()">
+      <select id="threat-filter" class="filter-select" [(ngModel)]="minThreatLevel" (change)="onFilterChange()">
         <option value="Low">Low</option>
         <option value="Medium">Medium</option>
         <option value="High">High</option>
@@ -166,4 +166,3 @@
     </div>
   </div>
 </div>
-
