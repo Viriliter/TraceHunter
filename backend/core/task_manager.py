@@ -390,12 +390,21 @@ class TaskManager:
                                 source="TaskManager"
                             )
                     else:
-                        # Non-core task - just remove from tracking and log
-                        self.__tasks.pop(name, None)
-                        LogManager.get().info(
-                            f"Task '{name}' exited and will not be restarted",
-                            source="TaskManager"
-                        )
+                        # Non-core task - check if it was stopped by user
+                        if session_manager.is_monitor_user_stopped(name):
+                            # User stopped this monitor - don't restart
+                            self.__tasks.pop(name, None)
+                            LogManager.get().info(
+                                f"Monitor '{name}' was stopped by user and will not be restarted",
+                                source="TaskManager"
+                            )
+                        else:
+                            # Monitor exited unexpectedly - just remove from tracking
+                            self.__tasks.pop(name, None)
+                            LogManager.get().info(
+                                f"Task '{name}' exited and will not be restarted",
+                                source="TaskManager"
+                            )
 
             except asyncio.CancelledError:
                 LogManager.get().debug("Watchdog cancelled", source="TaskManager")

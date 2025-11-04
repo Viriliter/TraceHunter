@@ -57,8 +57,6 @@ def get_monitors():
 def get_all_monitors():
     """Return status of all monitors (active and inactive)"""
 
-
-
     task_manager = TaskManager.get()
     config = ConfigurationManager.get()
     session_manager = SessionManager.get()
@@ -120,6 +118,109 @@ def get_all_monitors():
         "enabled": sum(1 for m in monitor_list if m["enabled_in_config"]),
         "timestamp": datetime.now().isoformat()
     })
+
+@main_bp.route("/api/monitors/<monitor_name>/start", methods=["POST"])
+def start_monitor(monitor_name: str):
+    """Start a specific monitor"""
+    try:
+        from flask import request
+        task_manager = TaskManager.get()
+        session_manager = SessionManager.get()
+
+        # Check if monitor exists in available monitors
+        if not session_manager.is_monitor_available(monitor_name):
+            return jsonify({
+                "success": False,
+                "error": f"Monitor '{monitor_name}' not found in available monitors"
+            }), 404
+
+        # Check if already running
+        if task_manager.is_task_running(monitor_name):
+            return jsonify({
+                "success": False,
+                "error": f"Monitor '{monitor_name}' is already running"
+            }), 400
+
+        # Get the monitor class and create new instance
+        monitor_class = session_manager.get_available_monitors().get(monitor_name)
+        if not monitor_class:
+            return jsonify({
+                "success": False,
+                "error": f"Monitor class for '{monitor_name}' not found"
+            }), 500
+
+        # Create new monitor instance with broker
+        broker = session_manager._broker
+        if not broker:
+            return jsonify({
+                "success": False,
+                "error": "Message broker not available"
+            }), 500
+
+        monitor_instance = monitor_class(broker)
+
+        # Mark as user-started to prevent watchdog from restarting
+        session_manager.mark_monitor_user_stopped(monitor_name, False)
+
+        # Add to task manager
+        task_manager.add(monitor_instance)
+
+        LogManager().info(f"Monitor '{monitor_name}' started by user request")
+
+        return jsonify({
+            "success": True,
+            "message": f"Monitor '{monitor_name}' started successfully"
+        })
+
+    except Exception as e:
+        LogManager().error(f"Error starting monitor '{monitor_name}': {e}")
+        return jsonify({
+            "success": False,
+            "error": str(e)
+        }), 500
+
+@main_bp.route("/api/monitors/<monitor_name>/stop", methods=["POST"])
+def stop_monitor(monitor_name: str):
+    """Stop a specific monitor"""
+    try:
+        task_manager = TaskManager.get()
+        session_manager = SessionManager.get()
+
+        # Check if monitor is running
+        if not task_manager.is_task_running(monitor_name):
+            return jsonify({
+                "success": False,
+                "error": f"Monitor '{monitor_name}' is not running"
+            }), 400
+
+        # Mark as user-stopped to prevent watchdog from restarting
+        session_manager.mark_monitor_user_stopped(monitor_name, True)
+
+        # Stop the monitor
+        success = task_manager.stop_sync(monitor_name)
+
+        if success:
+            LogManager().info(f"Monitor '{monitor_name}' stopped by user request")
+
+            # Clear cached status
+            session_manager.clear_monitor_status(monitor_name)
+
+            return jsonify({
+                "success": True,
+                "message": f"Monitor '{monitor_name}' stopped successfully"
+            })
+        else:
+            return jsonify({
+                "success": False,
+                "error": f"Failed to stop monitor '{monitor_name}'"
+            }), 500
+
+    except Exception as e:
+        LogManager().error(f"Error stopping monitor '{monitor_name}': {e}")
+        return jsonify({
+            "success": False,
+            "error": str(e)
+        }), 500
 
 @main_bp.route("/api/stats")
 def get_stats():

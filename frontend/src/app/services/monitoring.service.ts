@@ -151,15 +151,22 @@ export class MonitoringService {
   }
 
   loadSystemPerformance(): void {
-    this.http.get<SystemPerformance>(`${this.apiUrl}/performance`).subscribe(
-      performance => {
+    this.http.get<SystemPerformance>(`${this.apiUrl}/performance`).subscribe({
+      next: (performance) => {
         this.performanceSubject.next(performance);
       },
-      error => {
-        console.error('Error loading system performance:', error);
-        // Don't generate mock data here, let WebSocket handle it
+      error: (error) => {
+        console.error('Error loading performance data:', error);
       }
-    );
+    });
+  }
+
+  startMonitor(monitorName: string): Observable<any> {
+    return this.http.post(`${this.apiUrl}/monitors/${monitorName}/start`, {});
+  }
+
+  stopMonitor(monitorName: string): Observable<any> {
+    return this.http.post(`${this.apiUrl}/monitors/${monitorName}/stop`, {});
   }
 
   private getMockMonitors(): MonitorStatus[] {

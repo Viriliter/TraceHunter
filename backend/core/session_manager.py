@@ -34,6 +34,9 @@ class SessionManager:
         # Track monitor status information
         self._monitor_status: Dict[str, dict] = {}
 
+        # Track user-stopped monitors to prevent watchdog restart
+        self._user_stopped_monitors: set = set()
+
         self._initialized = True
 
     @classmethod
@@ -198,3 +201,24 @@ class SessionManager:
     def is_core_task(self, task_name: str) -> bool:
         """Check if a task is registered as a core task"""
         return task_name in self._core_tasks
+
+    def mark_monitor_user_stopped(self, monitor_name: str, is_stopped: bool):
+        """
+        Mark a monitor as user-stopped to prevent watchdog from restarting it.
+
+        Args:
+            monitor_name: Name of the monitor
+            is_stopped: True if user stopped it, False if user started it
+        """
+        if is_stopped:
+            self._user_stopped_monitors.add(monitor_name)
+        else:
+            self._user_stopped_monitors.discard(monitor_name)
+
+    def is_monitor_user_stopped(self, monitor_name: str) -> bool:
+        """Check if a monitor was stopped by user action"""
+        return monitor_name in self._user_stopped_monitors
+
+    def clear_all_user_stopped_flags(self):
+        """Clear all user-stopped flags (useful on restart)"""
+        self._user_stopped_monitors.clear()

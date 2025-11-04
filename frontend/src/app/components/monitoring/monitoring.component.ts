@@ -150,4 +150,36 @@ export class MonitoringComponent implements OnInit, OnDestroy {
 
     return (received / bandwidth) * 100;
   }
+
+  startMonitor(monitor: MonitorStatus): void {
+    this.monitoringService.startMonitor(monitor.name).subscribe({
+      next: (response) => {
+        console.log(`Monitor ${monitor.name} started successfully`);
+        // Reload monitors to get updated status
+        this.monitoringService.loadAllMonitors();
+      },
+      error: (error) => {
+        console.error(`Error starting monitor ${monitor.name}:`, error);
+        alert(`Failed to start ${monitor.name}: ${error.error?.error || error.message}`);
+      }
+    });
+  }
+
+  stopMonitor(monitor: MonitorStatus): void {
+    this.monitoringService.stopMonitor(monitor.name).subscribe({
+      next: (response) => {
+        console.log(`Monitor ${monitor.name} stopped successfully`);
+        // Reload monitors to get updated status
+        this.monitoringService.loadAllMonitors();
+      },
+      error: (error) => {
+        console.error(`Error stopping monitor ${monitor.name}:`, error);
+        alert(`Failed to stop ${monitor.name}: ${error.error?.error || error.message}`);
+      }
+    });
+  }
+
+  isMonitorRunning(monitor: MonitorStatus): boolean {
+    return monitor.status === 'active' || monitor.status === 'stale';
+  }
 }
