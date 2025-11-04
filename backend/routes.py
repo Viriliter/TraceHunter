@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from flask import Blueprint, render_template, jsonify, Flask, make_response
 from flask_socketio import SocketIO, emit
 
@@ -5,8 +7,9 @@ from backend import LogManager
 from backend.core.channel import Channel
 from backend.core.event import EventType
 from backend.core.message_broker import MessageBroker
-import json
-from datetime import datetime
+from backend.core.task_manager import TaskManager
+from backend.core.configuration_manager import ConfigurationManager
+from backend.core.session_manager import SessionManager
 
 # Create blueprint
 main_bp = Blueprint("main", __name__)
@@ -29,6 +32,74 @@ def alerts():
 def get_monitors():
     """Return monitor status"""
     return jsonify(monitor_stats)
+
+@main_bp.route("/api/monitors/all")
+def get_all_monitors():
+    """Return status of all monitors (active and inactive)"""
+
+
+
+    task_manager = TaskManager.get()
+    config = ConfigurationManager.get()
+    session_manager = SessionManager.get()
+
+    # Get all available monitors from SessionManager
+    all_monitors = session_manager.get_available_monitor_names()
+
+    monitor_list = []
+    for monitor_name in all_monitors:
+        is_running = task_manager.is_task_running(monitor_name)
+        is_enabled = config.is_task_enabled(monitor_name)
+
+        # Only use cached stats if monitor is actually running
+        # This prevents showing stale data from previously stopped monitors
+        if is_running:
+            monitor_data = session_manager.get_monitor_status(monitor_name) or {}
+            events_processed = monitor_data.get("events_processed", 0)
+            last_update = monitor_data.get("last_update", None)
+
+            # Check if status is stale (more than 30 seconds old)
+            status_is_stale = False
+            if last_update and isinstance(last_update, str):
+                try:
+                    # Parse ISO format datetime string
+                    last_update_dt = datetime.fromisoformat(last_update.replace('Z', '+00:00'))
+                    # Make naive datetime for comparison
+                    if last_update_dt.tzinfo:
+                        last_update_dt = last_update_dt.replace(tzinfo=None)
+                    time_since_update = (datetime.now() - last_update_dt).total_seconds()
+                    status_is_stale = time_since_update > 30
+                except Exception as e:
+                    # If parsing fails, assume not stale
+                    LogManager().trace(f"Failed to parse last_update for {monitor_name}: {e}")
+                    status_is_stale = False
+
+            actual_status = "stale" if status_is_stale else "active"
+        else:
+            # Monitor is not running - clear any cached data
+            session_manager.clear_monitor_status(monitor_name)
+            events_processed = 0
+            last_update = None
+            actual_status = "enabled" if is_enabled else "disabled"
+
+        monitor_info = {
+            "name": monitor_name,
+            "status": actual_status,
+            "running": is_running,
+            "enabled_in_config": is_enabled,
+            "events_processed": events_processed,
+            "last_update": last_update
+        }
+
+        monitor_list.append(monitor_info)
+
+    return jsonify({
+        "monitors": monitor_list,
+        "total": len(monitor_list),
+        "active": sum(1 for m in monitor_list if m["running"]),
+        "enabled": sum(1 for m in monitor_list if m["enabled_in_config"]),
+        "timestamp": datetime.now().isoformat()
+    })
 
 @main_bp.route("/api/stats")
 def get_stats():
@@ -171,6 +242,8 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
 
                     elif event_detail == "MonitorStatus":
                         # Monitor status update
+                        from backend.core.session_manager import SessionManager
+
                         monitor_name = details.get("monitor", "Unknown")
                         monitor_data = {
                             "name": monitor_name,
@@ -179,7 +252,11 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
                             "last_update": details.get("last_update", metadata.timestamp)
                         }
 
+                        # Store in both places for backward compatibility
                         monitor_stats[monitor_name] = monitor_data
+
+                        # Store in SessionManager for centralized access
+                        SessionManager.get().update_monitor_status(monitor_name, monitor_data)
 
                         # Emit monitor status update
                         socketio.emit('monitor_update', monitor_data, namespace='/')

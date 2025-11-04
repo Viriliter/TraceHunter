@@ -1,7 +1,6 @@
 import threading
 import uuid
-from typing import Dict, Type, Optional, TYPE_CHECKING
-import asyncio
+from typing import Dict, Type, Optional, TYPE_CHECKING, List
 
 if TYPE_CHECKING:
     from backend.core.base_task import BaseTask
@@ -28,6 +27,13 @@ class SessionManager:
         self._core_task_classes: Dict[str, Type['BaseTask']] = {}  # Store core task classes for reinitialization
         self._broker: Optional['MessageBroker'] = None
         self._restart_enabled = True
+
+        # Registry of all available monitor tasks (class references)
+        self._available_monitors: Dict[str, Type['BaseTask']] = {}
+
+        # Track monitor status information
+        self._monitor_status: Dict[str, dict] = {}
+
         self._initialized = True
 
     @classmethod
@@ -45,6 +51,54 @@ class SessionManager:
     def set_broker(self, broker: 'MessageBroker'):
         """Set the message broker for task reinitialization"""
         self._broker = broker
+
+    def register_available_monitor(self, monitor_name: str, monitor_class: Type['BaseTask']):
+        """
+        Register an available monitor task (regardless of whether it's enabled).
+        This creates a registry of all monitors that can be started/stopped.
+
+        Args:
+            monitor_name: Name of the monitor
+            monitor_class: The monitor class
+        """
+        self._available_monitors[monitor_name] = monitor_class
+
+        from backend.utils.logging import LogManager
+        LogManager.get().debug(f"Monitor '{monitor_name}' registered as available", source="SessionManager")
+
+    def get_available_monitors(self) -> Dict[str, Type['BaseTask']]:
+        """Get dictionary of all available monitor classes"""
+        return self._available_monitors.copy()
+
+    def get_available_monitor_names(self) -> List[str]:
+        """Get list of all available monitor names"""
+        return list(self._available_monitors.keys())
+
+    def is_monitor_available(self, monitor_name: str) -> bool:
+        """Check if a monitor is registered as available"""
+        return monitor_name in self._available_monitors
+
+    def update_monitor_status(self, monitor_name: str, status_data: dict):
+        """
+        Update the cached status information for a monitor.
+
+        Args:
+            monitor_name: Name of the monitor
+            status_data: Dictionary containing status information
+        """
+        self._monitor_status[monitor_name] = status_data
+
+    def get_monitor_status(self, monitor_name: str) -> Optional[dict]:
+        """Get cached status information for a monitor"""
+        return self._monitor_status.get(monitor_name)
+
+    def get_all_monitor_status(self) -> Dict[str, dict]:
+        """Get all cached monitor status information"""
+        return self._monitor_status.copy()
+
+    def clear_monitor_status(self, monitor_name: str):
+        """Clear cached status for a monitor (e.g., when it stops)"""
+        self._monitor_status.pop(monitor_name, None)
 
     def register_core_task(self, task_name: str, task_instance: 'BaseTask', task_class: Type['BaseTask']):
         """

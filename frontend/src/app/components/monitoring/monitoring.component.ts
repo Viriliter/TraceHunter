@@ -1,12 +1,12 @@
 import { Component, OnInit, OnDestroy, ChangeDetectorRef, NgZone } from '@angular/core';
-import { DecimalPipe, TitleCasePipe } from '@angular/common';
+import { TitleCasePipe } from '@angular/common';
 import { MonitoringService } from '../../services/monitoring.service';
 import { MonitorStatus, SystemPerformance } from '../../models/alert.model';
 
 @Component({
   selector: 'app-monitoring',
   standalone: true,
-  imports: [DecimalPipe, TitleCasePipe],
+  imports: [TitleCasePipe],
   templateUrl: './monitoring.component.html',
   styleUrls: ['./monitoring.component.scss']
 })
@@ -21,6 +21,9 @@ export class MonitoringComponent implements OnInit, OnDestroy {
   ) {}
 
   ngOnInit(): void {
+    // Refresh monitor list on component initialization (including page refresh)
+    this.monitoringService.loadAllMonitors();
+
     this.loadMonitors();
     this.startPerformanceMonitoring();
   }
@@ -46,7 +49,11 @@ export class MonitoringComponent implements OnInit, OnDestroy {
     });
   }
 
-  formatTime(timestamp: string): string {
+  formatTime(timestamp: string | null): string {
+    if (!timestamp) {
+      return 'Never';
+    }
+
     try {
       const date = new Date(timestamp);
       const now = new Date();
@@ -59,7 +66,7 @@ export class MonitoringComponent implements OnInit, OnDestroy {
       const diffHours = Math.floor(diffMins / 60);
       return `${diffHours}h ago`;
     } catch {
-      return timestamp;
+      return 'Unknown';
     }
   }
 

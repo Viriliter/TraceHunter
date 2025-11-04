@@ -73,6 +73,10 @@ def run_async_tasks():
         "RegistryMonitor": RegistryMonitor,
     }
 
+    # Register all available monitors in SessionManager
+    for monitor_name, monitor_class in monitor_tasks.items():
+        SessionManager.get().register_available_monitor(monitor_name, monitor_class)
+
     # Start core tasks (always enabled) and register them for auto-restart
     for task_name, task_class in core_tasks.items():
         try:
