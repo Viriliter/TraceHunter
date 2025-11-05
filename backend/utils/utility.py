@@ -21,6 +21,10 @@ class OS_PLATFORM(Enum):
     UNKNOWN = 'Unknown'
 
 def timed(func):
+    """
+    Simple timing decorator (kept for backward compatibility).
+    Consider using @performance_monitor for new code.
+    """
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
         start = time.perf_counter()

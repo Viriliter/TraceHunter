@@ -6,6 +6,7 @@ from flask import Flask
 from flask_socketio import SocketIO
 from flask_cors import CORS
 
+from backend.utils import performance_tracker
 from backend.utils.logging import LogManager, ConsoleHandler, FileHandler, LogLevel
 from backend.core.configuration_manager import ConfigurationManager
 
@@ -25,6 +26,7 @@ from backend.monitors.registery_monitor import RegistryMonitor
 
 from backend.routes import register_routes
 from backend.executor.executor import Executor
+from backend.utils.performance_tracker import performance_monitor, PerformanceTracker
 
 # Load configuration
 CONFIG = ConfigurationManager()
@@ -141,6 +143,14 @@ def shutdown(signum=None, frame=None):
             BROKER.close_sync()
     except Exception as e:
         LogManager.get().error(f"Error closing message broker: {type(e).__name__}: {str(e)}", source="SYSTEM")
+
+    # Print performance report before exiting
+    if performance_tracker.PERFORMANCE_TRACKING_ENABLED:
+        try:
+            LogManager.get().info("Generating performance metrics report...", source="SYSTEM")
+            PerformanceTracker.get().print_report()
+        except Exception as e:
+            LogManager.get().error(f"Error generating performance report: {type(e).__name__}: {str(e)}", source="SYSTEM")
 
     # Give a moment for logs to flush
     LogManager.get().info("Exiting application...", source="SYSTEM")
