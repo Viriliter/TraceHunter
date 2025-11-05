@@ -1,6 +1,7 @@
 import asyncio
 import os
 from typing import Optional, Tuple, Any, List
+from datetime import datetime
 
 import pywintrace
 
@@ -10,7 +11,10 @@ from backend.core.configuration_manager import ConfigurationManager
 from backend.core.event import create_monitor_event
 from backend.core.task_manager import TaskManager
 from backend.utils.logging import LogManager
-from backend.utils.utility import ENSURE_ADMIN_PRIVILEGES, create_provider
+from backend.utils.utility import (
+    ENSURE_ADMIN_PRIVILEGES, create_provider
+)
+from backend.utils.performance_tracker import trace_calls, LOG_CHECKPOINT
 from backend.monitors.base_monitor import BaseMonitor
 from backend.core.base_task import handle_errors
 
@@ -24,14 +28,30 @@ class ProcessMonitor(BaseMonitor):
         MODULE_LOAD = "ModuleLoad"
         REMOTE_THREAD_CREATION = "RemoteThreadCreation"
 
+    # Event sampling for module loads to reduce CPU load
+    MODULE_LOAD_SAMPLING_RATE = 5  # Process 1 in 5 module load events
+    SAMPLING_FLUSH_INTERVAL_SECONDS = 0.1  # Force process all events after this many seconds
+
     def __init__(self, broker: MessageBroker):
         super().__init__(broker)
         self.__etw_job: Optional[pywintrace.ETW] = None
 
         # Track loaded modules per process to avoid spam (cache recent loads)
         self.__recent_module_loads = {}  # {pid: set(module_paths)}
-        self.__module_cache_max_size = 1000  # Max modules to track per process
+        self.__module_cache_max_size = 500  # Reduced from 1000
 
+        # Event counter for sampling
+        self.__module_load_counter = 0
+
+        # Time-based flush for sampling
+        self.__last_module_flush_time = datetime.now()
+        self.__pending_module_events = []  # Queue for sampled events
+
+        # Periodic cleanup of stale process entries
+        self.__cleanup_counter = 0
+        self.__cleanup_interval = 1000  # Clean up every 1000 events
+
+    @trace_calls(source="ProcessMonitor")
     @handle_errors(max_errors=100, log_interval=50, log_first_n=10)
     def resolve_process_creation_event(self, event: Tuple[int, Any]) -> Optional[dict]:
         """Resolve Sysmon process creation event data (Event ID 1: ProcessCreate)"""
@@ -89,6 +109,7 @@ class ProcessMonitor(BaseMonitor):
             "current_directory": current_directory
         }
 
+    @trace_calls(source="ProcessMonitor")
     @handle_errors(max_errors=100, log_interval=50, log_first_n=10)
     def resolve_process_termination_event(self, event: Tuple[int, Any]) -> Optional[dict]:
         """Resolve Sysmon process termination event data (Event ID 5: ProcessTerminate)"""
@@ -125,6 +146,7 @@ class ProcessMonitor(BaseMonitor):
             "utc_time": utc_time
         }
 
+    @trace_calls(source="ProcessMonitor")
     @handle_errors(max_errors=100, log_interval=50, log_first_n=10)
     def resolve_image_load_event(self, event: Tuple[int, Any]) -> Optional[dict]:
         """Resolve Sysmon image load event data (Event ID 7: ImageLoad)"""
@@ -195,6 +217,7 @@ class ProcessMonitor(BaseMonitor):
             "signature_status": signature_status
         }
 
+    @trace_calls(source="ProcessMonitor")
     @handle_errors(max_errors=100, log_interval=50, log_first_n=10)
     def resolve_remote_thread_event(self, event: Tuple[int, Any]) -> Optional[dict]:
         """Resolve Sysmon remote thread creation event data (Event ID 8: CreateRemoteThread)"""
@@ -248,6 +271,7 @@ class ProcessMonitor(BaseMonitor):
             "start_function": start_function
         }
 
+    @trace_calls(source="ProcessMonitor")
     def _callback(self, event: Tuple[int, Any]) -> None:
         """Callback for ETW process events"""
         event_id, event_data = event
@@ -257,18 +281,19 @@ class ProcessMonitor(BaseMonitor):
 
         # Dispatch based on descriptor ID
         if desc_id in [1, 5]:
-            # Handle Process Creation/Termination (ID 1, 5)
+            # Handle Process Creation/Termination (ID 1, 5) - always process
             self._handle_process_event(event)
         elif desc_id == 7:
-            # Handle Image Load Event (ID 7)
-            self._handle_image_load_event(event)
+            # Handle Image Load Event (ID 7) - apply sampling with time-based flush
+            self._handle_image_load_event_sampled(event)
         elif desc_id == 8:
-            # Handle Remote Thread Creation (ID 8)
+            # Handle Remote Thread Creation (ID 8) - always process (suspicious)
             self._handle_remote_thread_event(event)
         else:
             # Unknown event type, skip silently
             return None
 
+    @trace_calls(source="ProcessMonitor")
     def _handle_process_event(self, event: Tuple[int, Any]) -> None:
         """Handle process creation/termination events"""
         event_id, event_data = event
@@ -357,6 +382,45 @@ class ProcessMonitor(BaseMonitor):
         # Increment event counter for status reporting
         self.increment_event_counter()
 
+    @trace_calls(source="ProcessMonitor")
+    def _handle_image_load_event_sampled(self, event: Tuple[int, Any]) -> None:
+        """Handle image load events with time-based sampling"""
+        self.__module_load_counter += 1
+        current_time = datetime.now()
+
+        # Check if we should flush based on time
+        time_since_flush = (current_time - self.__last_module_flush_time).total_seconds()
+        should_flush = time_since_flush >= self.SAMPLING_FLUSH_INTERVAL_SECONDS
+
+        # Check if we should process based on sampling rate
+        should_process_now = self.__module_load_counter % self.MODULE_LOAD_SAMPLING_RATE == 0
+
+        if should_process_now or should_flush:
+            # Process current event
+            self._handle_image_load_event(event)
+
+            # If flushing, also process any pending events
+            if should_flush and self.__pending_module_events:
+                LOG_CHECKPOINT("time_based_module_flush",
+                              source="ProcessMonitor",
+                              pending_events=len(self.__pending_module_events),
+                              time_since_flush=time_since_flush)
+
+                for pending_event in self.__pending_module_events:
+                    self._handle_image_load_event(pending_event)
+                self.__pending_module_events.clear()
+                self.__last_module_flush_time = current_time
+
+                LogManager.get().trace(
+                    f"Flushed module load events (time-based after {time_since_flush:.1f}s)",
+                    source=self.task_name
+                )
+        else:
+            # Queue event for later processing (up to a limit)
+            if len(self.__pending_module_events) < 100:  # Prevent unbounded growth
+                self.__pending_module_events.append(event)
+
+    @trace_calls(source="ProcessMonitor")
     def _handle_image_load_event(self, event: Tuple[int, Any]) -> None:
         """Handle image (DLL/EXE) load events"""
         resolved_event = self.resolve_image_load_event(event)
@@ -368,11 +432,11 @@ class ProcessMonitor(BaseMonitor):
         module_name = resolved_event.get("module_name", "").lower()
         module_path = resolved_event.get("module_path", "").lower()
 
-        # Skip if process in whitelist
+        # Early filtering - skip if process in whitelist
         if process_name in ConfigurationManager.get().WHITE_LIST_PROCESSES:
             return None
 
-        # Skip if process name is unknown
+        # Early filtering - skip if process name is unknown
         if process_name is None or process_name == "Unknown":
             return None
 
@@ -388,6 +452,12 @@ class ProcessMonitor(BaseMonitor):
         if len(self.__recent_module_loads[process_id]) < self.__module_cache_max_size:
             self.__recent_module_loads[process_id].add(module_path)
 
+        # Periodic cleanup of stale entries to prevent memory growth
+        self.__cleanup_counter += 1
+        if self.__cleanup_counter >= self.__cleanup_interval:
+            self._cleanup_stale_module_cache()
+            self.__cleanup_counter = 0
+
         # Windows native cryptographic libraries (legitimate, used for tracking only)
         # These are standard Windows crypto APIs, not third-party libraries
         windows_crypto_libraries = [
@@ -401,6 +471,12 @@ class ProcessMonitor(BaseMonitor):
         ]
 
         is_windows_crypto_lib = module_name in windows_crypto_libraries
+
+        # Only publish events for crypto libraries or unsigned modules
+        # This significantly reduces event volume
+        if not is_windows_crypto_lib and resolved_event.get("is_signed"):
+            # Skip signed non-crypto modules to reduce noise
+            return None
 
         # Mark crypto library usage for DetectionEngine correlation
         # DetectionEngine will perform intelligent analysis of crypto library usage patterns
@@ -436,6 +512,27 @@ class ProcessMonitor(BaseMonitor):
         # Increment event counter for status reporting
         self.increment_event_counter()
 
+    @trace_calls(source="ProcessMonitor")
+    def _cleanup_stale_module_cache(self) -> None:
+        """Periodically clean up module cache for terminated processes"""
+        try:
+            import psutil
+            active_pids = set(psutil.pids())
+
+            # Remove entries for PIDs that no longer exist
+            stale_pids = [pid for pid in self.__recent_module_loads.keys() if pid not in active_pids]
+            for pid in stale_pids:
+                del self.__recent_module_loads[pid]
+
+            if stale_pids:
+                LogManager.get().trace(
+                    f"Cleaned up module cache for {len(stale_pids)} terminated processes",
+                    source=self.task_name
+                )
+        except Exception as e:
+            LogManager.get().trace(f"Error cleaning module cache: {e}", source=self.task_name)
+
+    @trace_calls(source="ProcessMonitor")
     def _handle_remote_thread_event(self, event: Tuple[int, Any]) -> None:
         """Handle remote thread creation events (Process Injection detection)"""
         resolved_event = self.resolve_remote_thread_event(event)
@@ -455,7 +552,14 @@ class ProcessMonitor(BaseMonitor):
         if source_process_name == "Unknown" or target_process_name == "Unknown":
             return
 
-        # Log suspicious remote thread creation
+        # Log suspicious remote thread creation with checkpoint
+        LOG_CHECKPOINT("remote_thread_detected",
+                      source="ProcessMonitor",
+                      source_process=source_process_name,
+                      source_pid=source_process_id,
+                      target_process=target_process_name,
+                      target_pid=target_process_id)
+
         LogManager.get().warning(
             f"Remote thread created - Source: {source_process_name} (PID: {source_process_id}) -> "
             f"Target: {target_process_name} (PID: {target_process_id})",
@@ -530,6 +634,16 @@ class ProcessMonitor(BaseMonitor):
         await self.wait()
 
     async def cleanup(self) -> None:
+        # Process any remaining pending events before cleanup
+        if self.__pending_module_events:
+            LogManager.get().debug(
+                f"Processing {len(self.__pending_module_events)} pending module load events during cleanup",
+                source=self.task_name
+            )
+            for pending_event in self.__pending_module_events:
+                self._handle_image_load_event(pending_event)
+            self.__pending_module_events.clear()
+
         if self.__etw_job is not None:
             try:
                 self.__etw_job.stop()
@@ -538,3 +652,6 @@ class ProcessMonitor(BaseMonitor):
                 pass
             finally:
                 self.__etw_job = None
+
+        # Clear caches
+        self.__recent_module_loads.clear()

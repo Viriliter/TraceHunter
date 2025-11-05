@@ -13,6 +13,7 @@ from etw import evntrace as et
 
 from backend.core.exceptions import *
 
+__DRIVE_MAP_CACHE = None
 
 class OS_PLATFORM(Enum):
     WINDOWS = 'Windows'
@@ -31,7 +32,7 @@ def timed(func):
         result = func(*args, **kwargs)
         end = time.perf_counter()
         duration_ms = (end - start) * 1000
-        print(f"[TIMED] {func.__name__} executed in {duration_ms:.2f} ms")
+        print(f"[TIMED-{end}] {func.__name__} executed in {duration_ms:.2f} ms")
         return result
     return wrapper
 
@@ -76,18 +77,29 @@ def create_provider(provider_name: str, any_keywords=None, level=et.TRACE_LEVEL_
         THROW_EXCEPTION(ProviderResolutionError(f"ETW provider '{provider_name}' not found"))
     return pywintrace.ProviderInfo(name=provider_name, guid=guid, any_keywords=any_keywords, level=level)
 
-def query_dos_device(drive_letter: str) -> Optional[str]:
+def query_dos_devices() -> dict[str, str]:
+    """
+    Return a mapping like {'C': '\\Device\\HarddiskVolume3', 'D': '\\Device\\CdRom0'}.
+    """
+    drive_map = {}
     buffer = ctypes.create_unicode_buffer(1024)
-    result = ctypes.windll.kernel32.QueryDosDeviceW(f"{drive_letter}:", buffer, 1024)
-    if result != 0:
-        return buffer.value
-    return None
+    for drive in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+        res = ctypes.windll.kernel32.QueryDosDeviceW(f"{drive}:", buffer, 1024)
+        if res != 0:
+            drive_map[drive] = buffer.value
+    return drive_map
 
 def nt_to_dos_path(nt_path: str) -> str:
-    for drive in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
-        device_path = query_dos_device(drive)
-        if device_path and nt_path.startswith(device_path):
-            return nt_path.replace(device_path, f"{drive}:")
+    """
+    Convert NT path like '\\Device\\HarddiskVolume3\\Windows' to 'C:\\Windows'.
+    """
+    global __DRIVE_MAP_CACHE
+    if __DRIVE_MAP_CACHE is None:
+        __DRIVE_MAP_CACHE = query_dos_devices()
+
+    for drive, device_path in __DRIVE_MAP_CACHE.items():
+        if nt_path.startswith(device_path):
+            return nt_path.replace(device_path, f"{drive}:", 1)
     return nt_path
 
 def resolve_process_name(pid: int) -> str:

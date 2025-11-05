@@ -35,11 +35,11 @@ tasks:
     description: Monitors I/O operations and CPU usage
     priority: medium
   PerformanceMonitor:
-    enabled: true
+    enabled: false
     description: Monitors system performance metrics
     priority: medium
   ProcessMonitor:
-    enabled: true
+    enabled: false
     description: Monitors process creation and termination
     priority: high
   RegistryMonitor:
@@ -47,7 +47,7 @@ tasks:
     description: Monitors registry modifications
     priority: low
   TestMonitor:
-    enabled: true
+    enabled: false
     description: Generates test alerts for development
     priority: low
 whitelist:
@@ -58,9 +58,7 @@ whitelist:
   - python.exe
   directories:
   - C:\Windows\System32\LogFiles\WMI\RtBackup\
-  - C:\Users\MSI\AppData\
   - C:\Program Files\WindowsApps\
-  - C:\Users\MSI\OneDrive\
   - C:\ProgramData\
   - C:\Device\
   - C:\Windows\Temp\
@@ -81,6 +79,19 @@ performance:
   max_concurrent_tasks: 10
   event_queue_size: 1000
   task_timeout_seconds: 30
+  # CPU optimization settings
+  filesystem_monitor:
+    event_sampling_rate: 5  # Process 1 in N file creation events
+    entropy_check_enabled: true  # Enable entropy checking
+    max_entropy_blocks: 5  # Max blocks to scan for entropy (reduced from full file)
+  io_monitor:
+    event_sampling_rate: 10  # Process 1 in N I/O events
+    high_io_threshold_mb: 100  # Increased threshold to reduce false positives
+  process_monitor:
+    module_load_sampling_rate: 5  # Process 1 in N module load events
+    cache_cleanup_interval: 1000  # Clean cache every N events
+  performance_monitor:
+    collection_interval_seconds: 10  # Collect metrics every 10 seconds
 security:
   require_admin_privileges: true
   enable_audit_logging: true

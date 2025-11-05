@@ -19,6 +19,7 @@ from backend.utils.utility import (
     resolve_process_path,
     create_provider
 )
+from backend.utils.performance_tracker import trace_calls, LOG_CHECKPOINT
 from backend.monitors.base_monitor import BaseMonitor
 from backend.core.base_task import handle_errors
 
@@ -31,10 +32,14 @@ class IOMonitor(BaseMonitor):
         HIGH_IO_ACTIVITY = "HighIOActivity"
         SUSPICIOUS_IO_PATTERN = "SuspiciousIOPattern"
 
-    # Thresholds for detecting suspicious I/O patterns
-    HIGH_IO_THRESHOLD_BYTES = 50 * 1024 * 1024  # 50 MB
-    HIGH_IO_THRESHOLD_OPS = 100  # 100 operations
+    # Thresholds for detecting suspicious I/O patterns (increased to reduce false positives)
+    HIGH_IO_THRESHOLD_BYTES = 100 * 1024 * 1024  # 100 MB (increased from 50 MB)
+    HIGH_IO_THRESHOLD_OPS = 200  # 200 operations (increased from 100)
     TRACKING_WINDOW_SECONDS = 10  # Track I/O over 10 second windows
+
+    # Event sampling to reduce CPU load
+    EVENT_SAMPLING_RATE = 10  # Process 1 in 10 events
+    SAMPLING_FLUSH_INTERVAL_SECONDS = 0.5  # Force process all events after this many seconds
 
     def __init__(self, broker: MessageBroker):
         super().__init__(broker)
@@ -55,6 +60,31 @@ class IOMonitor(BaseMonitor):
         self.__recent_alerts = set()
         self.__alert_cache_max_size = 1000
 
+        # Process name cache to avoid repeated lookups
+        self.__process_name_cache = {}
+        self.__cache_max_size = 500
+
+        # Event counter for sampling
+        self.__event_counter = 0
+
+        # Time-based flush for sampling
+        self.__last_io_flush_time = datetime.now()
+        self.__pending_io_events = []  # Queue for sampled I/O events
+
+    def _get_cached_process_info(self, pid: int) -> Tuple[Optional[str], Optional[str]]:
+        """Get process name and path from cache or resolve"""
+        if pid in self.__process_name_cache:
+            return self.__process_name_cache[pid]
+
+        proc_name = resolve_process_name(pid)
+        proc_path = resolve_process_path(pid)
+
+        # Cache the result with size limit
+        if len(self.__process_name_cache) < self.__cache_max_size:
+            self.__process_name_cache[pid] = (proc_name, proc_path)
+
+        return proc_name, proc_path
+
     @handle_errors(max_errors=100, log_interval=50, log_first_n=10)
     def resolve_disk_read_event(self, event: Tuple[int, Any]) -> Optional[dict]:
         """Resolve disk read event data"""
@@ -68,14 +98,12 @@ class IOMonitor(BaseMonitor):
             return None
 
         # Extract disk I/O information
-        # ETW Kernel-Disk events provide: BytesCount, IrpFlags, DiskNumber, etc.
         bytes_transferred = event_data.get("BytesCount", 0)
         irp_flags = event_data.get("IrpFlags", 0)
         disk_number = event_data.get("DiskNumber", -1)
 
-        # Resolve process information
-        proc_name = resolve_process_name(pid)
-        proc_path = resolve_process_path(pid)
+        # Use cached process information
+        proc_name, proc_path = self._get_cached_process_info(pid)
 
         if proc_name is None:
             return None
@@ -109,9 +137,8 @@ class IOMonitor(BaseMonitor):
         irp_flags = event_data.get("IrpFlags", 0)
         disk_number = event_data.get("DiskNumber", -1)
 
-        # Resolve process information
-        proc_name = resolve_process_name(pid)
-        proc_path = resolve_process_path(pid)
+        # Use cached process information
+        proc_name, proc_path = self._get_cached_process_info(pid)
 
         if proc_name is None:
             return None
@@ -130,6 +157,39 @@ class IOMonitor(BaseMonitor):
 
     def _callback(self, event: Tuple[int, Any]) -> None:
         """Callback for ETW disk I/O events"""
+        # Event sampling to reduce CPU load with time-based flush
+        self.__event_counter += 1
+        current_time = datetime.now()
+
+        # Check if we should flush based on time
+        time_since_flush = (current_time - self.__last_io_flush_time).total_seconds()
+        should_flush = time_since_flush >= self.SAMPLING_FLUSH_INTERVAL_SECONDS
+
+        # Check if we should process based on sampling rate
+        should_process_now = self.__event_counter % self.EVENT_SAMPLING_RATE == 0
+
+        if should_process_now or should_flush:
+            # Process current event
+            self._process_io_event(event)
+
+            # If flushing, also process any pending events
+            if should_flush and self.__pending_io_events:
+                for pending_event in self.__pending_io_events:
+                    self._process_io_event(pending_event)
+                self.__pending_io_events.clear()
+                self.__last_io_flush_time = current_time
+
+                LogManager.get().trace(
+                    f"Flushed I/O events (time-based after {time_since_flush:.1f}s)",
+                    source=self.task_name
+                )
+        else:
+            # Queue event for later processing (up to a limit)
+            if len(self.__pending_io_events) < 100:  # Prevent unbounded growth
+                self.__pending_io_events.append(event)
+
+    def _process_io_event(self, event: Tuple[int, Any]) -> None:
+        """Process a disk I/O event"""
         event_id, event_data = event
         header = event_data.get("EventHeader", {})
         descriptor = header.get("EventDescriptor", {})
@@ -143,6 +203,7 @@ class IOMonitor(BaseMonitor):
         elif opcode == 11:
             self._handle_disk_write_event(event)
 
+    @handle_errors(max_errors=100, log_interval=50, log_first_n=10)
     def _handle_disk_read_event(self, event: Tuple[int, Any]) -> None:
         """Handle disk read events"""
         resolved_event = self.resolve_disk_read_event(event)
@@ -151,11 +212,12 @@ class IOMonitor(BaseMonitor):
 
         process_id = resolved_event.get("process_id")
         process_name = resolved_event.get("process_name")
-        bytes_transferred = resolved_event.get("bytes_transferred", 0)
 
         # Skip if process in whitelist
         if process_name in ConfigurationManager.get().WHITE_LIST_PROCESSES:
             return
+
+        bytes_transferred = resolved_event.get("bytes_transferred", 0)
 
         # Update process I/O statistics
         self._update_io_stats(process_id, process_name, resolved_event.get("process_path"),
@@ -164,6 +226,7 @@ class IOMonitor(BaseMonitor):
         # Check for high I/O activity
         self._check_high_io_activity(process_id)
 
+    @handle_errors(max_errors=100, log_interval=50, log_first_n=10)
     def _handle_disk_write_event(self, event: Tuple[int, Any]) -> None:
         """Handle disk write events"""
         resolved_event = self.resolve_disk_write_event(event)
@@ -172,11 +235,12 @@ class IOMonitor(BaseMonitor):
 
         process_id = resolved_event.get("process_id")
         process_name = resolved_event.get("process_name")
-        bytes_transferred = resolved_event.get("bytes_transferred", 0)
 
         # Skip if process in whitelist
         if process_name in ConfigurationManager.get().WHITE_LIST_PROCESSES:
             return
+
+        bytes_transferred = resolved_event.get("bytes_transferred", 0)
 
         # Update process I/O statistics
         self._update_io_stats(process_id, process_name, resolved_event.get("process_path"),
@@ -283,6 +347,7 @@ class IOMonitor(BaseMonitor):
         )
 
         self._broker.publish_sync(Channel.MONITOR, monitor_event)
+        self.increment_event_counter()
 
     def _format_bytes(self, bytes_value: int) -> str:
         """Format bytes to human readable format"""
@@ -336,6 +401,16 @@ class IOMonitor(BaseMonitor):
         await self.wait()
 
     async def cleanup(self) -> None:
+        # Process any remaining pending events before cleanup
+        if self.__pending_io_events:
+            LogManager.get().debug(
+                f"Processing {len(self.__pending_io_events)} pending I/O events during cleanup",
+                source=self.task_name
+            )
+            for pending_event in self.__pending_io_events:
+                self._process_io_event(pending_event)
+            self.__pending_io_events.clear()
+
         if self.__etw_job is not None:
             try:
                 self.__etw_job.stop()
@@ -348,3 +423,4 @@ class IOMonitor(BaseMonitor):
         # Clear statistics
         self.__process_io_stats.clear()
         self.__recent_alerts.clear()
+        self.__process_name_cache.clear()

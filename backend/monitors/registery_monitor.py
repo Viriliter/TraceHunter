@@ -10,7 +10,10 @@ from backend.core.configuration_manager import ConfigurationManager
 from backend.core.event import create_monitor_event
 from backend.core.task_manager import TaskManager
 from backend.utils.logging import LogManager
-from backend.utils.utility import ENSURE_ADMIN_PRIVILEGES, create_provider
+from backend.utils.utility import (
+    ENSURE_ADMIN_PRIVILEGES, create_provider
+)
+from backend.utils.performance_tracker import trace_calls, LOG_CHECKPOINT
 from backend.monitors.base_monitor import BaseMonitor
 from backend.core.base_task import handle_errors
 

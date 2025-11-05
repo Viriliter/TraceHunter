@@ -84,31 +84,17 @@ class TaskManager:
         # Set shutdown flag to stop watchdog
         self.__shutdown = True
 
-        # Wait for watchdog to stop first before stopping other tasks
+        # Cancel watchdog task immediately - it will exit on next iteration
         if self.__watchdog_task and not self.__watchdog_task.done():
-            LogManager.get().trace("Waiting for watchdog to stop...", source="TaskManager")
-            try:
-                # Wait for watchdog to finish (it should exit quickly after __shutdown is set)
-                future = asyncio.run_coroutine_threadsafe(
-                    asyncio.wait_for(self.__watchdog_task, timeout=3.0),
-                    self.__loop
-                )
-                future.result(timeout=4.0)
-                LogManager.get().trace("Watchdog stopped successfully", source="TaskManager")
-            except asyncio.TimeoutError:
-                LogManager.get().trace("Watchdog did not stop within timeout, cancelling it", source="TaskManager")
-                self.__watchdog_task.cancel()
-            except Exception as e:
-                LogManager.get().error(f"Error waiting for watchdog: {e}", source="TaskManager")
+            LogManager.get().trace("Cancelling watchdog task...", source="TaskManager")
+            self.__watchdog_task.cancel()
 
         # Now create a future and wait for stop_all to complete
         future = asyncio.run_coroutine_threadsafe(self.stop_all(), self.__loop)
 
-        graceful_shutdown = False
         try:
             # Wait for stop_all to complete (with timeout)
             future.result(timeout=SHUTDOWN_TIMEOUT)
-            graceful_shutdown = True
             LogManager.get().info("All tasks stopped gracefully.", source="TaskManager")
         except TimeoutError:
             LogManager.get().error(f"Shutdown timeout after {SHUTDOWN_TIMEOUT} seconds. Forcing task cancellation...", source="TaskManager")
@@ -119,23 +105,8 @@ class TaskManager:
             # Force cancel all remaining tasks on error
             self._force_cancel_all_tasks()
         finally:
-            # Give cancelled tasks a moment to finish
-            if not graceful_shutdown:
-                import time
-                time.sleep(0.5)
-
-            # Now stop the loop
+            # Stop the loop - call_soon_threadsafe ensures this happens safely
             self.__loop.call_soon_threadsafe(self.__loop.stop)
-
-            # Wait for loop to stop
-            timeout_counter = 0
-            while self.__loop.is_running() and timeout_counter < 50:  # Max 5 seconds
-                import time
-                time.sleep(0.1)
-                timeout_counter += 1
-
-            if self.__loop.is_running():
-                LogManager.get().warning("Event loop did not stop gracefully", source="TaskManager")
 
     def _force_cancel_all_tasks(self) -> None:
         """Forcefully cancel all remaining tasks (used during emergency shutdown)"""

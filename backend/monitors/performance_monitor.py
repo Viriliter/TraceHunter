@@ -11,6 +11,9 @@ from backend.monitors.base_monitor import BaseMonitor
 class PerformanceMonitor(BaseMonitor):
     task_name = "PerformanceMonitor"
 
+    # Increased interval to reduce CPU load
+    COLLECTION_INTERVAL = 10  # Collect metrics every 10 seconds (was 5)
+
     def __init__(self, broker):
         super().__init__(broker)
         self._last_net_io = None
@@ -50,7 +53,7 @@ class PerformanceMonitor(BaseMonitor):
                     LogManager.get().error(f"Error collecting performance data: {e}", source=self.task_name)
 
             # Use interruptible sleep - exits immediately when task is stopped
-            await self.sleep(5)
+            await self.sleep(self.COLLECTION_INTERVAL)
 
     async def cleanup(self) -> None:
         pass
@@ -58,6 +61,7 @@ class PerformanceMonitor(BaseMonitor):
     async def _collect_performance_data(self) -> dict:
         """Collect system performance metrics"""
 
+        # Use interval=0 for non-blocking CPU check (uses cached value)
         cpu_percent = psutil.cpu_percent(interval=0)
         cpu_count = psutil.cpu_count(logical=True)
         cpu_count_physical = psutil.cpu_count(logical=False)
@@ -76,8 +80,9 @@ class PerformanceMonitor(BaseMonitor):
             # Calculate speed in MB/s based on bytes difference
             read_diff = disk_io.read_bytes - self._last_disk_io.read_bytes
             write_diff = disk_io.write_bytes - self._last_disk_io.write_bytes
-            disk_read_speed = (read_diff / 5) / (1024 * 1024)  # MB/s over 5 seconds
-            disk_write_speed = (write_diff / 5) / (1024 * 1024)  # MB/s over 5 seconds
+            # Use COLLECTION_INTERVAL for accurate speed calculation
+            disk_read_speed = (read_diff / self.COLLECTION_INTERVAL) / (1024 * 1024)  # MB/s
+            disk_write_speed = (write_diff / self.COLLECTION_INTERVAL) / (1024 * 1024)  # MB/s
 
         self._last_disk_io = disk_io
 
@@ -99,45 +104,38 @@ class PerformanceMonitor(BaseMonitor):
         net_recv_speed = 0
 
         if self._last_net_io:
-            # Calculate speed in Mbps based on bytes difference
+            # Calculate network speed in MB/s
             sent_diff = net_io.bytes_sent - self._last_net_io.bytes_sent
             recv_diff = net_io.bytes_recv - self._last_net_io.bytes_recv
-            net_sent_speed = ((sent_diff / 5) * 8) / (1024 * 1024)  # Mbps over 5 seconds
-            net_recv_speed = ((recv_diff / 5) * 8) / (1024 * 1024)  # Mbps over 5 seconds
+            # Use COLLECTION_INTERVAL for accurate speed calculation
+            net_sent_speed = (sent_diff / self.COLLECTION_INTERVAL) / (1024 * 1024)  # MB/s
+            net_recv_speed = (recv_diff / self.COLLECTION_INTERVAL) / (1024 * 1024)  # MB/s
 
         self._last_net_io = net_io
 
-        # Additional system info
-        boot_time = psutil.boot_time()
-        uptime_seconds = datetime.now(timezone.utc).timestamp() - boot_time
-
-        return {
+        # Build performance data dictionary
+        performance_data = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "cpu": {
                 "usage": round(cpu_percent, 1),
-                "cores": cpu_count,
-                "physical_cores": cpu_count_physical or cpu_count
+                "logical_cores": cpu_count,
+                "physical_cores": cpu_count_physical
             },
             "memory": {
-                "used": round(memory_used_gb, 2),
-                "total": round(memory_total_gb, 2),
+                "used_gb": round(memory_used_gb, 2),
+                "total_gb": round(memory_total_gb, 2),
                 "percentage": round(memory.percent, 1),
-                "available": round(memory.available / (1024 ** 3), 2)
+                "available_gb": round(memory.available / (1024 ** 3), 2)
             },
             "disk": {
-                "read": round(max(0, disk_read_speed), 2),  # Ensure non-negative
-                "write": round(max(0, disk_write_speed), 2),  # Ensure non-negative
-                "usage": round(disk_usage, 1)
+                "usage_percent": round(disk_usage, 1),
+                "read_speed_mbps": round(disk_read_speed, 2),
+                "write_speed_mbps": round(disk_write_speed, 2)
             },
             "network": {
-                "sent": round(max(0, net_sent_speed), 2),  # Ensure non-negative
-                "received": round(max(0, net_recv_speed), 2),  # Ensure non-negative
-                "bandwidth": 100,  # Could be detected or configured
-                "total_sent_gb": round(net_io.bytes_sent / (1024 ** 3), 2),
-                "total_received_gb": round(net_io.bytes_recv / (1024 ** 3), 2)
-            },
-            "system": {
-                "uptime_seconds": int(uptime_seconds),
-                "uptime_hours": round(uptime_seconds / 3600, 1)
-            },
-            "timestamp": datetime.now(timezone.utc).isoformat()
+                "sent_speed_mbps": round(net_sent_speed, 2),
+                "recv_speed_mbps": round(net_recv_speed, 2)
+            }
         }
+
+        return performance_data
