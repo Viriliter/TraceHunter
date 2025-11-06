@@ -882,6 +882,16 @@ class DetectionEngine(BaseTask):
             time_window_seconds=60
         )
 
+        rules['early_stage_encryption'] = DetectionRule(
+            rule_id='1.1b',
+            name='Early-Stage Encryption Detection',
+            description='Catches ransomware in early stages with fewer encrypted files',
+            category=RuleCategory.CORE_ENCRYPTION_SABOTAGE,
+            confidence=RuleConfidence.HIGH,
+            score=50,
+            time_window_seconds=30
+        )
+
         rules['silent_preparation'] = DetectionRule(
             rule_id='1.2',
             name='Silent Preparation',
@@ -1026,6 +1036,13 @@ class DetectionEngine(BaseTask):
                 LogManager.get().trace(f"Skipping event with missing process info", source=self.task_name)
                 return
 
+            # Log received events for debugging
+            LogManager.get().trace(
+                f"Processing event: provider={event.get_provider()}, activity={activity}, "
+                f"process={process_name} (PID: {process_id})",
+                source=self.task_name
+            )
+
             # Ensure process is tracked in tree
             ppid = resolve_ppid(process_id)
             process_node = self.process_tree.add_process(
@@ -1047,6 +1064,11 @@ class DetectionEngine(BaseTask):
                 await self._handle_registry_event(process_node, activity, details, event)
             elif provider == ProcessMonitor.task_name:
                 await self._handle_process_event(process_node, activity, details, event)
+            else:
+                LogManager.get().trace(
+                    f"Unhandled provider: {provider} (activity: {activity})",
+                    source=self.task_name
+                )
 
             # Apply correlation rules and analyze behavior
             await self._apply_correlation_rules(process_node)
@@ -1489,6 +1511,14 @@ class DetectionEngine(BaseTask):
                 'files_per_second': self._calculate_file_write_rate(process_node)
             })
 
+        # Rule 1.1b: Early-Stage Encryption Detection
+        if await self._check_early_stage_encryption(process_node, now):
+            self._add_rule_match(process_node, 'early_stage_encryption', {
+                'high_entropy_files': process_node.high_entropy_files,
+                'diverse_extensions': len(process_node.file_extensions_modified),
+                'files_per_second': self._calculate_file_write_rate(process_node)
+            })
+
         # Rule 1.2: Silent Preparation
         if await self._check_silent_preparation(process_node, now):
             self._add_rule_match(process_node, 'silent_preparation', {
@@ -1578,6 +1608,23 @@ class DetectionEngine(BaseTask):
         # Check file write rate (10 files/second sustained for 5 seconds)
         rate = self._calculate_file_write_rate(node)
         if rate >= self.thresholds['blitzkrieg_files_per_second']:
+            return True
+
+        return False
+
+    async def _check_early_stage_encryption(self, node: ProcessNode, now: datetime) -> bool:
+        """Check for early-stage encryption with fewer encrypted files"""
+        # Check if we have >10 high-entropy files (early detection)
+        if node.high_entropy_files < 10:
+            return False
+
+        # Check diverse file extensions (at least 3 different extensions)
+        if len(node.file_extensions_modified) < 3:
+            return False
+
+        # Check file write rate (2 files/second sustained for 10 seconds)
+        rate = self._calculate_file_write_rate(node)
+        if rate >= 2.0:
             return True
 
         return False

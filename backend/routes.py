@@ -12,6 +12,7 @@ from backend.core.message_broker import MessageBroker
 from backend.core.task_manager import TaskManager
 from backend.core.configuration_manager import ConfigurationManager
 from backend.core.session_manager import SessionManager
+from backend.core.system_indexer import SystemIndexer
 
 # Create blueprint
 main_bp = Blueprint("main", __name__)
@@ -419,6 +420,82 @@ def get_process_tree():
             "processes": {},
             "orphaned_pids": []
         })
+
+@main_bp.route("/api/indexing/status", methods=["GET"])
+def get_indexing_status():
+    """Get current status of system indexing"""
+    try:
+        indexer = SystemIndexer.get()
+        progress, operation = indexer.get_progress()
+
+        return jsonify({
+            "success": True,
+            "indexing": indexer.is_indexing(),
+            "complete": indexer.is_complete(),
+            "progress": progress,
+            "current_operation": operation,
+            "needs_indexing": indexer.needs_indexing(),
+            "index_counts": {
+                "processes": indexer.get_indexed_count("processes"),
+                "executables": indexer.get_indexed_count("executables"),
+                "folders": indexer.get_indexed_count("folders")
+            }
+        })
+    except Exception as e:
+        LogManager().error(f"Error fetching indexing status: {e}")
+        return jsonify({
+            "success": False,
+            "error": str(e)
+        }), 500
+
+@main_bp.route("/api/indexing/start", methods=["POST"])
+def start_indexing():
+    """Start system indexing"""
+    try:
+        indexer = SystemIndexer.get()
+
+        # Start indexing in a background thread
+        from threading import Thread
+
+        def run_indexer():
+            try:
+                indexer.run()
+            except Exception as e:
+                LogManager().error(f"Error in indexing thread: {e}")
+
+        thread = Thread(target=run_indexer, daemon=True)
+        thread.start()
+
+        return jsonify({
+            "success": True,
+            "message": "Indexing started"
+        })
+    except Exception as e:
+        LogManager().error(f"Error starting indexing: {e}")
+        return jsonify({
+            "success": False,
+            "error": str(e)
+        }), 500
+
+@main_bp.route("/api/indexing/stop", methods=["POST"])
+def stop_indexing():
+    """Stop system indexing"""
+    try:
+        indexer = SystemIndexer.get()
+
+        # Stop the indexing process
+        indexer.stop()
+
+        return jsonify({
+            "success": True,
+            "message": "Indexing stopped"
+        })
+    except Exception as e:
+        LogManager().error(f"Error stopping indexing: {e}")
+        return jsonify({
+            "success": False,
+            "error": str(e)
+        }), 500
 
 def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
     """Register blueprint and start listening to Redis alerts"""

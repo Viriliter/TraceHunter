@@ -13,6 +13,7 @@ from backend.core.configuration_manager import ConfigurationManager
 from backend.core.session_manager import SessionManager
 from backend.core.task_manager import TaskManager
 from backend.core.message_broker import MessageBroker
+from backend.core.system_indexer import SystemIndexer
 
 from backend.controller.monitor_handler import MonitorHandler
 from backend.controller.detection_engine import DetectionEngine
@@ -40,6 +41,7 @@ THREAD_EXECUTOR = ThreadPoolExecutor(max_workers=4)
 SESSION_MANAGER = SessionManager()
 TASK_MANAGER = TaskManager()
 SOCKETIO = None
+SYSTEM_INDEXER = SystemIndexer()
 
 IS_SHUTDOWN_INITIATED = False
 
@@ -51,12 +53,46 @@ _app_initialized = False
 def run_async_tasks():
     """Runs all async services in a single asyncio loop."""
 
-    global BROKER
+    global BROKER, SYSTEM_INDEXER
 
     LogManager.get().info("Starting tasks based on configuration...", source="INIT")
 
     # Set broker in SessionManager for task reinitialization
     SessionManager.get().set_broker(BROKER)
+
+    # Check if system indexing is needed
+    if SYSTEM_INDEXER.needs_indexing():
+        LogManager.get().info("System indexing required. Starting indexing process...", source="INIT")
+
+        # Load existing index if available, otherwise perform full indexing
+        if not SYSTEM_INDEXER.load_index():
+            # Perform indexing in a blocking manner (before starting monitors)
+            # This ensures monitors don't start until indexing is complete
+
+            def on_progress(progress, operation):
+                """Callback to broadcast indexing progress via SocketIO"""
+                if SOCKETIO:
+                    try:
+                        SOCKETIO.emit('indexing_progress', {
+                            'progress': progress,
+                            'operation': operation,
+                            'complete': progress >= 100.0
+                        })
+                    except Exception as e:
+                        LogManager.get().error(f"Error broadcasting indexing progress: {e}", source="INIT")
+
+            SYSTEM_INDEXER.add_progress_callback(on_progress)
+
+            # Perform indexing
+            success = SYSTEM_INDEXER.perform_indexing()
+
+            if not success:
+                LogManager.get().error("System indexing failed. Continuing with startup...", source="INIT")
+            else:
+                LogManager.get().info("System indexing completed successfully.", source="INIT")
+    else:
+        LogManager.get().info("System index already exists and is up to date.", source="INIT")
+        SYSTEM_INDEXER.load_index()
 
     # Always-enabled core tasks (Handlers and Executors)
     core_tasks = {
@@ -92,7 +128,8 @@ def run_async_tasks():
         except Exception as e:
             LogManager.get().error(f"Failed to initialize core task '{task_name}': {e}", source="INIT")
 
-    # Start monitor tasks based on configuration
+    # Start monitor tasks based on configuration (only after indexing is complete)
+    LogManager.get().info("Starting monitors...", source="INIT")
     for task_name, task_class in monitor_tasks.items():
         if ConfigurationManager.get().is_task_enabled(task_name):
             try:

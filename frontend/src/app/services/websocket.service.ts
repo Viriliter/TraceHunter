@@ -16,6 +16,7 @@ export class WebsocketService {
   private initialAlerts$ = new Subject<any[]>();
   private initialMonitors$ = new Subject<any[]>();
   private performanceUpdate$ = new Subject<any>();
+  private indexingProgress$ = new Subject<any>();
 
   constructor() {
     // Connect to Flask-SocketIO backend
@@ -76,6 +77,12 @@ export class WebsocketService {
       this.performanceUpdate$.next(performance);
     });
 
+    // Indexing progress events
+    this.socket.on('indexing_progress', (progress: any) => {
+      console.log('📦 Indexing progress:', progress.progress + '%', '-', progress.operation);
+      this.indexingProgress$.next(progress);
+    });
+
     // Error handling
     this.socket.on('error', (error: any) => {
       console.error('WebSocket error:', error);
@@ -113,6 +120,10 @@ export class WebsocketService {
 
   get performanceUpdates(): Observable<any> {
     return this.performanceUpdate$.asObservable();
+  }
+
+  get indexingProgress(): Observable<any> {
+    return this.indexingProgress$.asObservable();
   }
 
   // Methods to emit events
