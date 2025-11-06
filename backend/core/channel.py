@@ -6,6 +6,7 @@ class Channel(Enum):
     EXECUTOR = "Executor"
     ANALYSIS = "Analysis"
     USER = "User"
+    ALERT = "Alert"
 
     def __str__(self):
         return self.value
