@@ -1,13 +1,15 @@
 """
-Test Monitor - Dummy notifications for WebSocket testing
-Generates random alerts and monitor updates to test real-time frontend updates
+Test Monitor - Realistic event simulation for testing
+Generates realistic events simulating FilesystemMonitor, ProcessMonitor, RegistryMonitor, IOMonitor, and NetworkMonitor
 """
 import asyncio
 import random
 import os
 from datetime import datetime
+from typing import Dict, Any
+
 from backend.monitors.base_monitor import BaseMonitor
-from backend.core.event import create_monitor_event, create_alert_event
+from backend.core.event import create_monitor_event
 from backend.core.channel import Channel
 from backend.core.message_broker import MessageBroker
 from backend.utils.logging import LogManager
@@ -15,74 +17,123 @@ from backend.utils.logging import LogManager
 
 class TestMonitor(BaseMonitor):
     """
-    Test Monitor that generates dummy alerts for WebSocket testing
+    Test Monitor that generates realistic events simulating actual monitor behavior.
+    Useful for testing detection engine, alert handler, and response systems.
     """
     task_name = "TestMonitor"
 
-    # Sample alert messages
-    ALERT_TEMPLATES = [
-        "Suspicious file encryption detected: {filename}",
-        "High entropy file created: {filename}",
-        "Ransomware-like behavior detected in process {process}",
-        "Multiple files encrypted in directory: {directory}",
-        "Suspicious registry modification by {process}",
-        "Mass file deletion detected: {count} files",
-        "Unknown process attempting file encryption: {process}",
-        "Backup files being deleted by {process}",
-        "Shadow copy deletion attempted",
-        "Unusual network activity from {process}",
+    # Realistic process names (mix of legitimate and suspicious)
+    LEGITIMATE_PROCESSES = [
+        ("explorer.exe", r"C:\Windows\explorer.exe"),
+        ("chrome.exe", r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+        ("firefox.exe", r"C:\Program Files\Mozilla Firefox\firefox.exe"),
+        ("notepad.exe", r"C:\Windows\System32\notepad.exe"),
+        ("Code.exe", r"C:\Program Files\Microsoft VS Code\Code.exe"),
+        ("winword.exe", r"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE"),
+        ("excel.exe", r"C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE"),
+        ("powershell.exe", r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"),
+        ("cmd.exe", r"C:\Windows\System32\cmd.exe"),
+        ("svchost.exe", r"C:\Windows\System32\svchost.exe"),
     ]
 
-    FILENAMES = [
-        "document.docx.encrypted",
-        "photo.jpg.locked",
-        "data.xlsx.crypto",
-        "backup.zip.encrypted",
-        "report.pdf.locked",
-        "invoice.pdf.encrypted",
-        "presentation.pptx.locked"
+    SUSPICIOUS_PROCESSES = [
+        ("crypto_locker.exe", r"C:\Temp\crypto_locker.exe"),
+        ("ransomware.exe", r"C:\Users\Public\Downloads\ransomware.exe"),
+        ("malware.bin", r"C:\ProgramData\malware.bin"),
+        ("suspicious.exe", r"C:\Temp\suspicious.exe"),
+        ("dropper.exe", r"C:\Users\Admin\AppData\Local\Temp\dropper.exe"),
+        ("encryptor.exe", r"C:\Windows\Temp\encryptor.exe"),
+        ("payload.exe", r"C:\Users\Public\payload.exe"),
     ]
 
-    PROCESSES = [
-        "suspicious.exe",
-        "crypto_locker.exe",
-        "ransomware.exe",
-        "unknown_process.exe",
-        "malware.bin",
-        "trojan.exe"
+    # Realistic file paths and extensions
+    DOCUMENT_PATHS = [
+        r"C:\Users\Admin\Documents",
+        r"C:\Users\Admin\Desktop",
+        r"D:\Backup\Documents",
+        r"C:\Users\Admin\Downloads",
+        r"E:\Important\Projects",
     ]
 
-    DIRECTORIES = [
-        "C:\\Users\\Documents",
-        "C:\\Users\\Desktop",
-        "D:\\Backups",
-        "C:\\Important",
-        "E:\\Data"
+    DOCUMENT_EXTENSIONS = [
+        ".docx", ".xlsx", ".pptx", ".pdf", ".txt",
+        ".jpg", ".png", ".zip", ".csv", ".doc"
     ]
 
-    SEVERITIES = ["Critical", "High", "Medium", "Low"]
+    RANSOMWARE_EXTENSIONS = [
+        ".encrypted", ".locked", ".crypto", ".crypt", ".enc",
+        ".locky", ".cerber", ".zepto", ".wannacry", ".ryuk"
+    ]
+
+    # Realistic registry keys (mix of normal and suspicious)
+    NORMAL_REGISTRY_KEYS = [
+        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer",
+        r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings",
+        r"HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters",
+        r"HKCU\Control Panel\Desktop",
+    ]
+
+    SUSPICIOUS_REGISTRY_KEYS = [
+        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
+        r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
+        r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce",
+        r"HKLM\SYSTEM\CurrentControlSet\Services",
+        r"HKLM\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection",
+    ]
+
+    # Network destinations
+    LEGITIMATE_IPS = [
+        "8.8.8.8", "1.1.1.1", "142.250.185.78",  # Google, Cloudflare
+        "20.190.151.134", "13.107.21.200",  # Microsoft
+    ]
+
+    SUSPICIOUS_IPS = [
+        "192.168.100.50", "10.0.0.99", "172.16.50.100",  # Internal suspicious
+        "185.220.101.45", "45.142.214.123", "91.219.236.218",  # Suspicious external
+    ]
 
     def __init__(self, broker: MessageBroker):
         super().__init__(broker)
-        self.alert_count = 0
+        self.event_count = 0
+        self.active_processes: Dict[int, Dict[str, Any]] = {}
+        self.created_files: Dict[str, Dict[str, Any]] = {}
+        self.scenario_mode = None
+        self.scenario_start_time = None
 
     async def _run_impl(self):
-        """Main monitor loop - generates dummy notifications"""
-        LogManager.get().info(f"{self.task_name} started - Generating test notifications", source=self.task_name)
+        """Main monitor loop - generates realistic test events"""
+        LogManager.get().info(
+            f"{self.task_name} started - Generating realistic test events",
+            source=self.task_name
+        )
 
         try:
+            # Start with some legitimate baseline activity
+            await self._generate_baseline_activity()
+
             while self.should_continue():
-                # Generate a random alert every 5-15 seconds
-                await self.sleep(random.randint(5, 15))
+                # Random event generation with weighted probabilities
+                event_type = random.choices(
+                    ["filesystem", "process", "registry", "io", "network", "scenario"],
+                    weights=[40, 20, 15, 10, 10, 5],  # Filesystem most common
+                    k=1
+                )[0]
 
-                if not self.should_continue():
-                    break
+                if event_type == "filesystem":
+                    await self._generate_filesystem_event()
+                elif event_type == "process":
+                    await self._generate_process_event()
+                elif event_type == "registry":
+                    await self._generate_registry_event()
+                elif event_type == "io":
+                    await self._generate_io_event()
+                elif event_type == "network":
+                    await self._generate_network_event()
+                elif event_type == "scenario":
+                    await self._generate_attack_scenario()
 
-                await self._generate_alert()
-
-                # Send monitor status update every 10 seconds
-                if self.alert_count % 2 == 0:
-                    await self._send_status_update()
+                # Variable delay between events (0.5 to 3 seconds)
+                await self.sleep(random.uniform(0.5, 3.0))
 
         except asyncio.CancelledError:
             LogManager.get().info(f"{self.task_name} stopped", source=self.task_name)
@@ -91,81 +142,470 @@ class TestMonitor(BaseMonitor):
             LogManager.get().error(f"{self.task_name} error: {e}", source=self.task_name)
 
     async def cleanup(self) -> None:
-        pass
+        self.active_processes.clear()
+        self.created_files.clear()
 
-    async def _generate_alert(self):
-        """Generate a random alert"""
-        self.alert_count += 1
+    async def _generate_baseline_activity(self):
+        """Generate initial legitimate process activity"""
+        LogManager.get().info("Generating baseline activity...", source=self.task_name)
 
-        # Choose random alert template and fill it
-        template = random.choice(self.ALERT_TEMPLATES)
-        severity = random.choice(self.SEVERITIES)
-        process_name = random.choice(self.PROCESSES)
-        process_id = random.randint(1000, 9999)
-        process_path = f"C:\\Temp\\{process_name}"
+        # Create some legitimate processes
+        for _ in range(3):
+            process_name, process_path = random.choice(self.LEGITIMATE_PROCESSES)
+            pid = random.randint(1000, 9999)
 
-        # Fill template with random data
-        message = template.format(
-            filename=random.choice(self.FILENAMES),
-            process=process_name,
-            directory=random.choice(self.DIRECTORIES),
-            count=random.randint(10, 500)
+            self.active_processes[pid] = {
+                "name": process_name,
+                "path": process_path,
+                "start_time": datetime.now(),
+                "parent_pid": random.randint(500, 1000),
+            }
+
+            await self._publish_process_creation(pid, process_name, process_path)
+            await self.sleep(0.2)
+
+    async def _generate_filesystem_event(self):
+        """Generate realistic filesystem event"""
+        activity_type = random.choice(["creation", "modification", "deletion"])
+
+        # Determine if this should be suspicious
+        is_suspicious = random.random() < 0.15  # 15% chance of suspicious activity
+
+        if is_suspicious and activity_type in ["creation", "modification"]:
+            # Suspicious: Ransomware-like encryption
+            process_name, process_path = random.choice(self.SUSPICIOUS_PROCESSES)
+            pid = self._get_or_create_process(process_name, process_path, is_malicious=True)
+
+            # Generate encrypted file
+            original_name = f"document_{random.randint(1, 999)}"
+            base_path = random.choice(self.DOCUMENT_PATHS)
+            original_ext = random.choice(self.DOCUMENT_EXTENSIONS)
+            encrypted_ext = random.choice(self.RANSOMWARE_EXTENSIONS)
+
+            file_path = f"{base_path}\\{original_name}{original_ext}{encrypted_ext}"
+            entropy = random.uniform(7.2, 7.9)  # High entropy indicates encryption
+            file_size = random.randint(50000, 5000000)
+
+        else:
+            # Legitimate file operation
+            process_name, process_path = random.choice(self.LEGITIMATE_PROCESSES)
+            pid = self._get_or_create_process(process_name, process_path, is_malicious=False)
+
+            file_name = f"document_{random.randint(1, 999)}"
+            base_path = random.choice(self.DOCUMENT_PATHS)
+            file_ext = random.choice(self.DOCUMENT_EXTENSIONS)
+
+            file_path = f"{base_path}\\{file_name}{file_ext}"
+            entropy = random.uniform(4.5, 6.5)  # Normal entropy
+            file_size = random.randint(10000, 1000000)
+
+        # Create the event
+        if activity_type == "creation":
+            await self._publish_file_creation(pid, process_name, process_path, file_path, entropy, file_size)
+            self.created_files[file_path] = {"pid": pid, "time": datetime.now()}
+
+        elif activity_type == "modification":
+            await self._publish_file_modification(pid, process_name, process_path, file_path, entropy, file_size)
+
+        elif activity_type == "deletion":
+            # Delete a previously created file or random file
+            if self.created_files and random.random() < 0.7:
+                file_path = random.choice(list(self.created_files.keys()))
+                del self.created_files[file_path]
+            await self._publish_file_deletion(pid, process_name, process_path, file_path)
+
+    async def _generate_process_event(self):
+        """Generate realistic process event"""
+        event_type = random.choice(["creation", "termination", "module_load"])
+
+        is_suspicious = random.random() < 0.2  # 20% suspicious
+
+        if event_type == "creation":
+            if is_suspicious:
+                process_name, process_path = random.choice(self.SUSPICIOUS_PROCESSES)
+                parent_pid = random.choice(list(self.active_processes.keys())) if self.active_processes else 4
+            else:
+                process_name, process_path = random.choice(self.LEGITIMATE_PROCESSES)
+                parent_pid = random.choice(list(self.active_processes.keys())) if self.active_processes else 4
+
+            pid = random.randint(1000, 9999)
+            await self._publish_process_creation(
+                pid, process_name, process_path, parent_pid=parent_pid,
+                command_line=f'"{process_path}" --arg1 --arg2' if not is_suspicious else f'"{process_path}" -encrypt -delete'
+            )
+
+            self.active_processes[pid] = {
+                "name": process_name,
+                "path": process_path,
+                "start_time": datetime.now(),
+                "parent_pid": parent_pid,
+            }
+
+        elif event_type == "termination" and self.active_processes:
+            pid = random.choice(list(self.active_processes.keys()))
+            process_info = self.active_processes[pid]
+
+            await self._publish_process_termination(pid, process_info["name"], process_info["path"])
+            del self.active_processes[pid]
+
+        elif event_type == "module_load" and self.active_processes:
+            pid = random.choice(list(self.active_processes.keys()))
+            process_info = self.active_processes[pid]
+
+            module_path = random.choice([
+                r"C:\Windows\System32\kernel32.dll",
+                r"C:\Windows\System32\ntdll.dll",
+                r"C:\Windows\System32\user32.dll",
+                r"C:\Temp\malicious.dll" if is_suspicious else r"C:\Windows\System32\advapi32.dll",
+            ])
+
+            await self._publish_module_load(pid, process_info["name"], process_info["path"], module_path)
+
+    async def _generate_registry_event(self):
+        """Generate realistic registry event"""
+        is_suspicious = random.random() < 0.25  # 25% suspicious
+
+        if is_suspicious:
+            registry_key = random.choice(self.SUSPICIOUS_REGISTRY_KEYS)
+            process_name, process_path = random.choice(self.SUSPICIOUS_PROCESSES)
+            value_name = random.choice(["MalwareStartup", "Backdoor", "Persistence"])
+            value_data = random.choice([process_path, "cmd.exe /c malicious_command"])
+        else:
+            registry_key = random.choice(self.NORMAL_REGISTRY_KEYS)
+            process_name, process_path = random.choice(self.LEGITIMATE_PROCESSES)
+            value_name = random.choice(["Setting", "Config", "LastUpdate"])
+            value_data = random.choice(["1", "0", "enabled", "2025-11-06"])
+
+        pid = self._get_or_create_process(process_name, process_path, is_malicious=is_suspicious)
+
+        event_type = random.choice(["SetValue", "CreateKey", "DeleteKey"])
+
+        await self._publish_registry_event(
+            pid, process_name, process_path, registry_key,
+            event_type, value_name, value_data
         )
 
-        # Create monitor event first
-        monitor_event = create_monitor_event(
+    async def _generate_io_event(self):
+        """Generate realistic I/O event"""
+        is_suspicious = random.random() < 0.1  # 10% suspicious
+
+        if is_suspicious:
+            process_name, process_path = random.choice(self.SUSPICIOUS_PROCESSES)
+            # High I/O rate - potential mass encryption
+            bytes_transferred = random.randint(5000000, 50000000)  # 5-50 MB
+        else:
+            process_name, process_path = random.choice(self.LEGITIMATE_PROCESSES)
+            bytes_transferred = random.randint(100000, 2000000)  # 100KB-2MB
+
+        pid = self._get_or_create_process(process_name, process_path, is_malicious=is_suspicious)
+
+        file_path = f"{random.choice(self.DOCUMENT_PATHS)}\\file_{random.randint(1, 999)}.dat"
+        operation = random.choice(["Read", "Write"])
+
+        await self._publish_io_event(pid, process_name, process_path, file_path, operation, bytes_transferred)
+
+    async def _generate_network_event(self):
+        """Generate realistic network event"""
+        is_suspicious = random.random() < 0.2  # 20% suspicious
+
+        if is_suspicious:
+            process_name, process_path = random.choice(self.SUSPICIOUS_PROCESSES)
+            destination_ip = random.choice(self.SUSPICIOUS_IPS)
+            destination_port = random.choice([8080, 9999, 4444, 6667, 1337])  # Suspicious ports
+            bytes_sent = random.randint(1000000, 10000000)  # Large data exfiltration
+        else:
+            process_name, process_path = random.choice(self.LEGITIMATE_PROCESSES)
+            destination_ip = random.choice(self.LEGITIMATE_IPS)
+            destination_port = random.choice([80, 443, 53, 8443])  # Normal ports
+            bytes_sent = random.randint(1000, 100000)
+
+        pid = self._get_or_create_process(process_name, process_path, is_malicious=is_suspicious)
+
+        await self._publish_network_event(
+            pid, process_name, process_path,
+            destination_ip, destination_port, bytes_sent
+        )
+
+    async def _generate_attack_scenario(self):
+        """Generate a coordinated attack scenario (ransomware simulation)"""
+        LogManager.get().warning("Generating attack scenario simulation!", source=self.task_name)
+
+        # Step 1: Malicious process creation
+        process_name, process_path = random.choice(self.SUSPICIOUS_PROCESSES)
+        pid = random.randint(5000, 9999)
+
+        await self._publish_process_creation(
+            pid, process_name, process_path,
+            command_line=f'"{process_path}" --encrypt --target=documents'
+        )
+
+        self.active_processes[pid] = {
+            "name": process_name,
+            "path": process_path,
+            "start_time": datetime.now(),
+            "parent_pid": 4,
+        }
+
+        await self.sleep(0.5)
+
+        # Step 2: Registry persistence
+        await self._publish_registry_event(
+            pid, process_name, process_path,
+            r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
+            "SetValue", "Malware", process_path
+        )
+
+        await self.sleep(0.3)
+
+        # Step 3: Mass file encryption (3-5 files rapidly)
+        num_files = random.randint(3, 5)
+        for i in range(num_files):
+            file_name = f"important_doc_{i+1}"
+            base_path = random.choice(self.DOCUMENT_PATHS)
+            file_ext = random.choice(self.DOCUMENT_EXTENSIONS)
+            encrypted_ext = random.choice(self.RANSOMWARE_EXTENSIONS)
+
+            file_path = f"{base_path}\\{file_name}{file_ext}{encrypted_ext}"
+
+            await self._publish_file_creation(
+                pid, process_name, process_path,
+                file_path, entropy=7.8, file_size=random.randint(100000, 500000)
+            )
+
+            await self.sleep(0.2)
+
+        # Step 4: Network exfiltration
+        await self._publish_network_event(
+            pid, process_name, process_path,
+            random.choice(self.SUSPICIOUS_IPS),
+            4444, bytes_sent=5000000
+        )
+
+        LogManager.get().warning("Attack scenario simulation complete!", source=self.task_name)
+
+    def _get_or_create_process(self, process_name: str, process_path: str, is_malicious: bool = False) -> int:
+        """Get existing process PID or create new one"""
+        # Try to find existing process with same name
+        for pid, info in self.active_processes.items():
+            if info["name"] == process_name:
+                return pid
+
+        # Create new process
+        pid = random.randint(1000, 9999)
+        self.active_processes[pid] = {
+            "name": process_name,
+            "path": process_path,
+            "start_time": datetime.now(),
+            "parent_pid": random.randint(500, 1000),
+        }
+
+        return pid
+
+    # Event publishing methods
+    async def _publish_file_creation(self, pid: int, process_name: str, process_path: str,
+                                     file_path: str, entropy: float, file_size: int):
+        """Publish FileCreation event"""
+        event = create_monitor_event(
             provider="FilesystemMonitor",
-            process_id=process_id,
+            process_id=pid,
             process_name=process_name,
             activity="FileCreation",
             details={
-                "file_path": f"{random.choice(self.DIRECTORIES)}\\{random.choice(self.FILENAMES)}",
-                "file_size": random.randint(1024, 1048576),
-                "entropy": round(random.uniform(6.0, 8.0), 2)
+                "file_path": file_path,
+                "file_size": file_size,
+                "entropy": round(entropy, 2),
+                "extension": file_path.split('.')[-1] if '.' in file_path else "",
+                "timestamp": datetime.now().isoformat(),
             },
             process_path=process_path,
-            subject_domain_name=os.environ.get('COMPUTERNAME', 'UNKNOWN')
-        )
-
-        await self._broker.publish(Channel.MONITOR, monitor_event)
-
-        # Create alert event
-        alert_event = create_alert_event(
-            alert_id=f"alert-{self.alert_count:06d}",
-            severity=severity,
-            description=message,
-            involved_process_name=process_name,
-            involved_process_id=process_id,
-            involved_process_path=process_path,
-            related_events=[monitor_event.to_dict()]
-        )
-
-        # Publish to message broker
-        await self._broker.publish(Channel.MONITOR, alert_event)
-
-        LogManager.get().info(
-            f"Test alert #{self.alert_count} generated: [{severity.upper()}] {message}",
-            source=self.task_name
-        )
-
-    async def _send_status_update(self):
-        """Send monitor status update"""
-        from backend.core.event import create_system_event
-
-        event = create_system_event(
-            provider=self.task_name,
-            event_type_detail="MonitorStatus",
-            details={
-                "monitor": self.task_name,
-                "status": "active",
-                "events_processed": self.alert_count,
-                "last_update": datetime.now().isoformat()
-            }
+            subject_domain_name=os.environ.get('COMPUTERNAME', 'TEST-COMPUTER')
         )
 
         await self._broker.publish(Channel.MONITOR, event)
+        self.event_count += 1
 
         LogManager.get().debug(
-            f"Status update sent - Events processed: {self.alert_count}",
+            f"FileCreation: {process_name} created {file_path} (entropy: {entropy:.2f})",
             source=self.task_name
         )
+
+    async def _publish_file_modification(self, pid: int, process_name: str, process_path: str,
+                                         file_path: str, entropy: float, file_size: int):
+        """Publish FileModification event"""
+        event = create_monitor_event(
+            provider="FilesystemMonitor",
+            process_id=pid,
+            process_name=process_name,
+            activity="FileModification",
+            details={
+                "file_path": file_path,
+                "file_size": file_size,
+                "entropy": round(entropy, 2),
+                "timestamp": datetime.now().isoformat(),
+            },
+            process_path=process_path,
+            subject_domain_name=os.environ.get('COMPUTERNAME', 'TEST-COMPUTER')
+        )
+
+        await self._broker.publish(Channel.MONITOR, event)
+        self.event_count += 1
+
+    async def _publish_file_deletion(self, pid: int, process_name: str, process_path: str, file_path: str):
+        """Publish FileDeletion event"""
+        event = create_monitor_event(
+            provider="FilesystemMonitor",
+            process_id=pid,
+            process_name=process_name,
+            activity="FileDeletion",
+            details={
+                "file_path": file_path,
+                "timestamp": datetime.now().isoformat(),
+            },
+            process_path=process_path,
+            subject_domain_name=os.environ.get('COMPUTERNAME', 'TEST-COMPUTER')
+        )
+
+        await self._broker.publish(Channel.MONITOR, event)
+        self.event_count += 1
+
+    async def _publish_process_creation(self, pid: int, process_name: str, process_path: str,
+                                        parent_pid: int = 4, command_line: str = ""):
+        """Publish ProcessCreation event"""
+        event = create_monitor_event(
+            provider="ProcessMonitor",
+            process_id=pid,
+            process_name=process_name,
+            activity="ProcessCreation",
+            details={
+                "parent_process_id": parent_pid,
+                "command_line": command_line or f'"{process_path}"',
+                "user": "TEST-USER",
+                "integrity_level": "Medium",
+                "timestamp": datetime.now().isoformat(),
+            },
+            process_path=process_path,
+            subject_domain_name=os.environ.get('COMPUTERNAME', 'TEST-COMPUTER')
+        )
+
+        await self._broker.publish(Channel.MONITOR, event)
+        self.event_count += 1
+
+        LogManager.get().debug(
+            f"ProcessCreation: {process_name} (PID: {pid})",
+            source=self.task_name
+        )
+
+    async def _publish_process_termination(self, pid: int, process_name: str, process_path: str):
+        """Publish ProcessTermination event"""
+        event = create_monitor_event(
+            provider="ProcessMonitor",
+            process_id=pid,
+            process_name=process_name,
+            activity="ProcessTermination",
+            details={
+                "timestamp": datetime.now().isoformat(),
+            },
+            process_path=process_path,
+            subject_domain_name=os.environ.get('COMPUTERNAME', 'TEST-COMPUTER')
+        )
+
+        await self._broker.publish(Channel.MONITOR, event)
+        self.event_count += 1
+
+    async def _publish_module_load(self, pid: int, process_name: str, process_path: str, module_path: str):
+        """Publish ModuleLoad event"""
+        event = create_monitor_event(
+            provider="ProcessMonitor",
+            process_id=pid,
+            process_name=process_name,
+            activity="ModuleLoad",
+            details={
+                "module_path": module_path,
+                "module_name": module_path.split('\\')[-1],
+                "timestamp": datetime.now().isoformat(),
+            },
+            process_path=process_path,
+            subject_domain_name=os.environ.get('COMPUTERNAME', 'TEST-COMPUTER')
+        )
+
+        await self._broker.publish(Channel.MONITOR, event)
+        self.event_count += 1
+
+    async def _publish_registry_event(self, pid: int, process_name: str, process_path: str,
+                                      registry_key: str, event_type: str,
+                                      value_name: str = "", value_data: str = ""):
+        """Publish Registry event"""
+        event = create_monitor_event(
+            provider="RegistryMonitor",
+            process_id=pid,
+            process_name=process_name,
+            activity=f"Registry{event_type}",
+            details={
+                "target_object": f"{registry_key}\\{value_name}" if value_name else registry_key,
+                "event_type": event_type,
+                "value_name": value_name,
+                "value_data": value_data,
+                "timestamp": datetime.now().isoformat(),
+            },
+            process_path=process_path,
+            subject_domain_name=os.environ.get('COMPUTERNAME', 'TEST-COMPUTER')
+        )
+
+        await self._broker.publish(Channel.MONITOR, event)
+        self.event_count += 1
+
+        if "Run" in registry_key:
+            LogManager.get().warning(
+                f"Registry persistence: {process_name} modified {registry_key}",
+                source=self.task_name
+            )
+
+    async def _publish_io_event(self, pid: int, process_name: str, process_path: str,
+                                file_path: str, operation: str, bytes_transferred: int):
+        """Publish I/O event"""
+        event = create_monitor_event(
+            provider="IOMonitor",
+            process_id=pid,
+            process_name=process_name,
+            activity=f"IO{operation}",
+            details={
+                "file_path": file_path,
+                "operation": operation,
+                "bytes_transferred": bytes_transferred,
+                "timestamp": datetime.now().isoformat(),
+            },
+            process_path=process_path,
+            subject_domain_name=os.environ.get('COMPUTERNAME', 'TEST-COMPUTER')
+        )
+
+        await self._broker.publish(Channel.MONITOR, event)
+        self.event_count += 1
+
+    async def _publish_network_event(self, pid: int, process_name: str, process_path: str,
+                                     destination_ip: str, destination_port: int, bytes_sent: int):
+        """Publish Network event"""
+        event = create_monitor_event(
+            provider="NetworkMonitor",
+            process_id=pid,
+            process_name=process_name,
+            activity="NetworkConnection",
+            details={
+                "destination_ip": destination_ip,
+                "destination_port": destination_port,
+                "protocol": "TCP",
+                "bytes_sent": bytes_sent,
+                "bytes_received": random.randint(1000, 10000),
+                "timestamp": datetime.now().isoformat(),
+            },
+            process_path=process_path,
+            subject_domain_name=os.environ.get('COMPUTERNAME', 'TEST-COMPUTER')
+        )
+
+        await self._broker.publish(Channel.MONITOR, event)
+        self.event_count += 1
+
+        if destination_ip in self.SUSPICIOUS_IPS:
+            LogManager.get().warning(
+                f"Suspicious network: {process_name} -> {destination_ip}:{destination_port}",
+                source=self.task_name
+            )
