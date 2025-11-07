@@ -7,7 +7,7 @@ from flask_socketio import SocketIO
 from flask_cors import CORS
 
 from backend.utils import performance_tracker
-from backend.utils.logging import LogManager, ConsoleHandler, FileHandler, LogLevel
+from backend.utils.logging import LogManager, ConsoleHandler, FileHandler, RotatingFileHandler, LogLevel
 from backend.core.configuration_manager import ConfigurationManager
 from backend.version import __version__, __author__, __project_name__
 
@@ -217,8 +217,29 @@ def create_app():
         # Add file handler if enabled
         if ConfigurationManager.get().get_file_log_enabled():
             log_file_path = ConfigurationManager.get().get_log_file_path()
-            LogManager.get().add_handler(FileHandler(path=log_file_path))
-            LogManager.get().debug(f"File logging enabled: {log_file_path}", source="INIT")
+            max_size_mb = ConfigurationManager.get().get_log_max_size_mb()
+            backup_count = ConfigurationManager.get().get_log_backup_count()
+            max_time_hours = ConfigurationManager.get().get_log_max_time_hours()
+
+            # Use RotatingFileHandler if size or time limits are configured
+            if max_size_mb or max_time_hours:
+                LogManager.get().add_handler(
+                    RotatingFileHandler(
+                        path=log_file_path,
+                        max_size_mb=max_size_mb if max_size_mb else None,
+                        max_log_time_hours=max_time_hours,
+                        backup_count=backup_count
+                    )
+                )
+                LogManager.get().debug(
+                    f"Rotating file logging enabled: {log_file_path} "
+                    f"(max_size: {max_size_mb}MB, max_time: {max_time_hours}h, backups: {backup_count})",
+                    source="INIT"
+                )
+            else:
+                # Fallback to basic FileHandler if no rotation configured
+                LogManager.get().add_handler(FileHandler(path=log_file_path))
+                LogManager.get().debug(f"File logging enabled: {log_file_path}", source="INIT")
 
     # Ensure Flask finds templates and static assets in frontend/
     app = Flask(

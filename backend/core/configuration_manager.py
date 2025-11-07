@@ -289,6 +289,18 @@ class ConfigurationManager:
         """Get log file path"""
         return self.get_value("logging.file.path", "logs/application.log")
 
+    def get_log_max_size_mb(self) -> float:
+        """Get maximum log file size in megabytes before rotation"""
+        return self.get_value("logging.file.max_size_mb", 10.0)
+
+    def get_log_backup_count(self) -> int:
+        """Get number of backup log files to keep"""
+        return self.get_value("logging.file.backup_count", 5)
+
+    def get_log_max_time_hours(self) -> Optional[float]:
+        """Get maximum log file time in hours before rotation (None = no time limit)"""
+        return self.get_value("logging.file.max_time_hours", None)
+
     # Whitelist Settings
     @property
     def WHITE_LIST_PROCESSES(self) -> list[str]:

@@ -25,6 +25,7 @@ logging:
     path: logs/application.log
     level: null
     max_size_mb: 10
+    max_time_hours: null
     backup_count: 5
   format: "[%(levelname)-8s] [%(source)-15s] %(filename)s:%(lineno)-5s %(message)s"
 
@@ -78,4 +79,3 @@ detection:
 
 response:
   auto_response_enabled: false
-

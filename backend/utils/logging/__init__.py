@@ -1,6 +1,6 @@
 from .log_manager import LogManager
 from .log_level import LogLevel
-from .handlers import ConsoleHandler, FileHandler
+from .handlers import ConsoleHandler, FileHandler, RotatingFileHandler
 from .log_record import LogRecord
 
 __all__ = [
@@ -8,5 +8,6 @@ __all__ = [
     "LogLevel",
     "ConsoleHandler",
     "FileHandler",
+    "RotatingFileHandler",
     "LogRecord",
 ]
