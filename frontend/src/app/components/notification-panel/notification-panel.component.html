@@ -1,0 +1,95 @@
+<div class="notification-panel-overlay" (click)="onClose()"></div>
+<div class="notification-panel" (click)="$event.stopPropagation()">
+  <div class="panel-header">
+    <div class="header-left">
+      <h2>Notifications</h2>
+      <span class="notification-count">{{ notifications.length }}</span>
+    </div>
+    <div class="header-actions">
+      @if (notifications.length > 0) {
+        <button class="action-btn" (click)="markAllAsRead()" title="Mark all as read">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+        </button>
+        <button class="action-btn" (click)="clearAll()" title="Clear all">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+          </svg>
+        </button>
+      }
+      <button class="close-btn" (click)="onClose()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="panel-content">
+    @if (notifications.length === 0) {
+      <div class="empty-state">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+            d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
+        </svg>
+        <p>No notifications</p>
+        <span>You're all caught up!</span>
+      </div>
+    } @else {
+      <div class="notification-list">
+        @for (notification of notifications; track notification.id) {
+          <div class="notification-item"
+               [class.unread]="!notification.read"
+               [class]="getSeverityClass(notification.alert.severity)"
+               (click)="markAsRead(notification)">
+            <div class="notification-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  [attr.d]="getSeverityIcon(notification.alert.severity)" />
+              </svg>
+            </div>
+
+            <div class="notification-content">
+              <div class="notification-header">
+                <span class="notification-type">{{ notification.alert.type }}</span>
+                <span class="notification-time">{{ formatTimestamp(notification.timestamp) }}</span>
+              </div>
+
+              <div class="notification-message">{{ notification.alert.message }}</div>
+
+              @if (notification.alert.process_name) {
+                <div class="notification-details">
+                  <span class="detail-item">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                        d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z" />
+                    </svg>
+                    {{ notification.alert.process_name }}
+                  </span>
+                  @if (notification.alert.process_id) {
+                    <span class="detail-item">PID: {{ notification.alert.process_id }}</span>
+                  }
+                </div>
+              }
+
+              <div class="notification-footer">
+                <span class="severity-badge">{{ notification.alert.severity }}</span>
+                <span class="source-badge">{{ notification.alert.source }}</span>
+              </div>
+            </div>
+
+            <button class="delete-btn" (click)="deleteNotification($event, notification.id)" title="Delete">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+        }
+      </div>
+    }
+  </div>
+</div>
+

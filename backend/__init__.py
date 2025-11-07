@@ -9,6 +9,7 @@ from flask_cors import CORS
 from backend.utils import performance_tracker
 from backend.utils.logging import LogManager, ConsoleHandler, FileHandler, LogLevel
 from backend.core.configuration_manager import ConfigurationManager
+from backend.version import __version__, __author__, __project_name__
 
 from backend.core.session_manager import SessionManager
 from backend.core.task_manager import TaskManager

@@ -3,6 +3,7 @@ import { HttpClient } from '@angular/common/http';
 import { Observable, BehaviorSubject } from 'rxjs';
 import { Alert } from '../models/alert.model';
 import { WebsocketService } from './websocket.service';
+import { NotificationService } from './notification.service';
 
 @Injectable({
   providedIn: 'root'
@@ -15,7 +16,8 @@ export class AlertService {
 
   constructor(
     private http: HttpClient,
-    private websocketService: WebsocketService
+    private websocketService: WebsocketService,
+    private notificationService: NotificationService
   ) {
     this.initializeWebSocket();
   }
@@ -30,6 +32,11 @@ export class AlertService {
         new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
       );
       this.alertsSubject.next(sortedAlerts);
+
+      // Add initial alerts to notification service (mark as read, no toast)
+      sortedAlerts.forEach(alert => {
+        this.notificationService.addNotification(alert, true);
+      });
     });
 
     // Listen for new alerts in real-time
@@ -39,6 +46,16 @@ export class AlertService {
       const parsedAlert = this.parseAlert(alert);
       // Add new alert at the beginning of the array
       this.alertsSubject.next([parsedAlert, ...currentAlerts]);
+
+      // Add new alert to notification service (unread, will show toast)
+      // For High and Critical severity alerts, ensure they are NOT marked as read
+      const shouldMarkAsRead = false;
+      this.notificationService.addNotification(parsedAlert, shouldMarkAsRead);
+
+      // Play sound notification for High and Critical alerts
+      if (this.isHighPriorityAlert(parsedAlert)) {
+        this.playNotificationSound();
+      }
     });
 
     // Fallback: Load initial data via HTTP if WebSocket is not connected
@@ -52,6 +69,21 @@ export class AlertService {
     });
   }
 
+  private isHighPriorityAlert(alert: Alert): boolean {
+    const severity = alert.severity.toLowerCase();
+    return severity === 'high' || severity === 'critical';
+  }
+
+  private playNotificationSound(): void {
+    try {
+      const audio = new Audio('assets/sounds/notification.mp3');
+      audio.volume = 0.5;
+      audio.play().catch(err => console.log('Could not play notification sound:', err));
+    } catch (err) {
+      console.log('Notification sound not available:', err);
+    }
+  }
+
   private loadAlertsViaHttp(): void {
     this.http.get<any[]>(`${this.apiUrl}/alerts`).subscribe(alerts => {
       const parsedAlerts = this.parseAlerts(alerts);
@@ -60,6 +92,11 @@ export class AlertService {
         new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
       );
       this.alertsSubject.next(sortedAlerts);
+
+      // Add alerts to notification service (mark as read for HTTP fallback)
+      sortedAlerts.forEach(alert => {
+        this.notificationService.addNotification(alert, true);
+      });
     });
   }
 

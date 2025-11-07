@@ -293,7 +293,7 @@
 
     .tree-content {
       padding: 1.25rem;
-      font-family: 'Courier New', monospace;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
       font-size: 0.875rem;
       line-height: 1.8;
       overflow-x: auto;
@@ -321,133 +321,228 @@
       }
 
       .tree-node {
-        margin: 2px 0;
-        transition: background 0.2s ease;
+        margin: 0;
+        transition: all 0.2s ease;
+        position: relative;
+        padding-top: 0.5rem;
+        padding-bottom: 0.5rem;
+        padding-right: 1rem;
+        border-radius: 8px;
 
         &:hover {
-          background: rgba(37, 99, 235, 0.05);
-          border-radius: 4px;
+          background: rgba(37, 99, 235, 0.08);
+          transform: translateX(4px);
+
+          .node-indicator {
+            .node-dot {
+              transform: scale(1.3);
+              box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.2);
+            }
+          }
         }
 
         &.inactive {
           opacity: 0.5;
+
+          .node-indicator .node-dot {
+            background: rgba(148, 163, 184, 0.4);
+          }
         }
 
         .node-line {
           display: flex;
           align-items: center;
-          white-space: nowrap;
-          padding: 4px 0;
+          gap: 1rem;
 
-          .tree-prefix,
-          .tree-connector {
-            color: var(--text-secondary);
-            margin-right: 5px;
+          .node-indicator {
+            display: flex;
+            align-items: center;
+            position: relative;
+            width: 24px;
+            height: 24px;
+            flex-shrink: 0;
+
+            .connector-line {
+              position: absolute;
+              left: 0;
+              top: -0.5rem;
+              width: 2px;
+              height: calc(100% + 0.5rem);
+              background: linear-gradient(to bottom,
+                rgba(37, 99, 235, 0.3) 0%,
+                rgba(37, 99, 235, 0.6) 50%,
+                rgba(37, 99, 235, 0.3) 100%);
+              border-radius: 2px;
+            }
+
+            .node-dot {
+              position: absolute;
+              left: -4px;
+              width: 10px;
+              height: 10px;
+              background: var(--primary-color);
+              border-radius: 50%;
+              border: 2px solid var(--card-bg);
+              box-shadow: 0 2px 8px rgba(37, 99, 235, 0.4);
+              transition: all 0.2s ease;
+              z-index: 1;
+            }
           }
 
           .process-info {
             display: flex;
             align-items: center;
-            gap: 0.5rem;
+            gap: 0.75rem;
             flex-wrap: wrap;
+            flex: 1;
+            background: rgba(255, 255, 255, 0.03);
+            padding: 0.75rem 1rem;
+            border-radius: 8px;
+            border: 1px solid rgba(255, 255, 255, 0.05);
+            transition: all 0.2s ease;
 
             .process-name {
               font-weight: 600;
               color: var(--primary-color);
+              display: flex;
+              align-items: center;
+              gap: 0.5rem;
+              font-size: 0.9375rem;
 
-              &.threat-critical { color: var(--danger-color); }
-              &.threat-high { color: #f97316; }
-              &.threat-medium { color: var(--warning-color); }
-              &.threat-low { color: var(--success-color); }
+              i {
+                font-size: 0.875rem;
+                opacity: 0.7;
+              }
+
+              &.threat-critical {
+                color: var(--danger-color);
+                i { color: var(--danger-color); }
+              }
+              &.threat-high {
+                color: #f97316;
+                i { color: #f97316; }
+              }
+              &.threat-medium {
+                color: var(--warning-color);
+                i { color: var(--warning-color); }
+              }
+              &.threat-low {
+                color: var(--success-color);
+                i { color: var(--success-color); }
+              }
             }
 
             .process-pid {
               color: var(--text-secondary);
               font-size: 0.8125rem;
+              font-weight: 500;
+              padding: 0.25rem 0.625rem;
+              background: rgba(148, 163, 184, 0.1);
+              border-radius: 6px;
             }
 
             .process-status {
-              padding: 0.125rem 0.5rem;
-              border-radius: 9999px;
+              padding: 0.25rem 0.625rem;
+              border-radius: 6px;
               font-size: 0.6875rem;
               font-weight: 600;
-              background: rgba(148, 163, 184, 0.1);
+              letter-spacing: 0.5px;
+              background: rgba(148, 163, 184, 0.15);
               color: var(--text-secondary);
+              text-transform: uppercase;
 
               &.active {
-                background: rgba(16, 185, 129, 0.1);
+                background: rgba(16, 185, 129, 0.15);
                 color: var(--success-color);
               }
             }
 
             .threat-badge {
-              padding: 0.125rem 0.5rem;
-              border-radius: 9999px;
-              font-size: 0.6875rem;
-              font-weight: 600;
+              padding: 0.25rem 0.75rem;
+              border-radius: 6px;
+              font-size: 0.75rem;
+              font-weight: 700;
               text-transform: uppercase;
+              letter-spacing: 0.5px;
 
               &.threat-critical {
-                background: rgba(239, 68, 68, 0.1);
+                background: rgba(239, 68, 68, 0.15);
                 color: var(--danger-color);
+                border: 1px solid rgba(239, 68, 68, 0.3);
               }
 
               &.threat-high {
-                background: rgba(249, 115, 22, 0.1);
+                background: rgba(249, 115, 22, 0.15);
                 color: #f97316;
+                border: 1px solid rgba(249, 115, 22, 0.3);
               }
 
               &.threat-medium {
-                background: rgba(245, 158, 11, 0.1);
+                background: rgba(245, 158, 11, 0.15);
                 color: var(--warning-color);
+                border: 1px solid rgba(245, 158, 11, 0.3);
               }
 
               &.threat-low {
-                background: rgba(16, 185, 129, 0.1);
+                background: rgba(16, 185, 129, 0.15);
                 color: var(--success-color);
+                border: 1px solid rgba(16, 185, 129, 0.3);
               }
             }
 
             .score-badge {
-              padding: 0.125rem 0.5rem;
-              border-radius: 9999px;
-              font-size: 0.6875rem;
-              font-weight: 600;
-              background: rgba(37, 99, 235, 0.1);
+              padding: 0.25rem 0.625rem;
+              border-radius: 6px;
+              font-size: 0.75rem;
+              font-weight: 700;
+              background: rgba(37, 99, 235, 0.15);
               color: var(--primary-color);
+              border: 1px solid rgba(37, 99, 235, 0.3);
+              min-width: 42px;
+              text-align: center;
             }
           }
         }
 
         .node-details {
-          margin-left: 2.5rem;
-          margin-top: 0.5rem;
-          padding: 0.75rem;
-          background: rgba(255, 255, 255, 0.02);
-          border-radius: 6px;
-          border-left: 2px solid var(--primary-color);
+          margin-left: 3rem;
+          margin-top: 0.75rem;
+          padding: 1rem;
+          background: linear-gradient(135deg, rgba(37, 99, 235, 0.05) 0%, rgba(37, 99, 235, 0.02) 100%);
+          border-radius: 8px;
+          border-left: 3px solid var(--primary-color);
+          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
 
           .detail-row {
             display: flex;
             align-items: center;
-            gap: 0.5rem;
-            padding: 0.25rem 0;
+            gap: 0.75rem;
+            padding: 0.5rem 0;
             font-size: 0.8125rem;
             color: var(--text-secondary);
+            line-height: 1.5;
+
+            &:not(:last-child) {
+              border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            }
 
             i {
-              width: 16px;
+              width: 18px;
               color: var(--primary-color);
+              font-size: 0.875rem;
+              flex-shrink: 0;
             }
 
             .rule-badge {
               display: inline-block;
-              padding: 0.125rem 0.5rem;
-              margin-left: 0.25rem;
-              background: rgba(239, 68, 68, 0.1);
+              padding: 0.25rem 0.625rem;
+              margin-left: 0.5rem;
+              background: rgba(239, 68, 68, 0.15);
               color: var(--danger-color);
-              border-radius: 9999px;
+              border-radius: 6px;
               font-size: 0.6875rem;
+              font-weight: 600;
+              border: 1px solid rgba(239, 68, 68, 0.3);
             }
           }
         }

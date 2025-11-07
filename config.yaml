@@ -27,7 +27,7 @@ logging:
   format: '[%(levelname)-8s] [%(source)-15s] %(filename)s:%(lineno)-5s %(message)s'
 tasks:
   FilesystemMonitor:
-    enabled: true
+    enabled: false
     description: Monitors file system operations using ETW
     priority: high
   IOMonitor:
@@ -47,15 +47,15 @@ tasks:
     description: Monitors registry modifications
     priority: low
   TestMonitor:
-    enabled: false
+    enabled: true
     description: Generates test alerts for development
     priority: low
 whitelist:
   processes:
-  - pycharm64.exe
-  - code.exe
-  - devenv.exe
-  - python.exe
+  - C:\Program Files\JetBrains\PyCharm 2024.3.1\bin\pycharm64.exe
+  - C:\Program Files\Microsoft VS Code\Code.exe
+  - C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\devenv.exe
+  - C:\Python\python.exe
   directories:
   - C:\Windows\System32\LogFiles\WMI\RtBackup\
   - C:\Program Files\WindowsApps\
@@ -63,11 +63,11 @@ whitelist:
   - C:\Device\
   - C:\Windows\Temp\
 detection:
-  entropy_threshold: 7.0
+  entropy_threshold: 7
   file_operation_threshold: 50
   rapid_deletion_threshold: 20
   time_window_seconds: 10
-  suspicion_score_alert_threshold: 70.0
+  suspicion_score_alert_threshold: 70
   enable_machine_learning: false
   process_tree_cleanup_interval: 300
   max_events_per_process: 1000
@@ -79,19 +79,18 @@ performance:
   max_concurrent_tasks: 10
   event_queue_size: 1000
   task_timeout_seconds: 30
-  # CPU optimization settings
   filesystem_monitor:
-    event_sampling_rate: 5  # Process 1 in N file creation events
-    entropy_check_enabled: true  # Enable entropy checking
-    max_entropy_blocks: 5  # Max blocks to scan for entropy (reduced from full file)
+    event_sampling_rate: 5
+    entropy_check_enabled: true
+    max_entropy_blocks: 5
   io_monitor:
-    event_sampling_rate: 10  # Process 1 in N I/O events
-    high_io_threshold_mb: 100  # Increased threshold to reduce false positives
+    event_sampling_rate: 10
+    high_io_threshold_mb: 100
   process_monitor:
-    module_load_sampling_rate: 5  # Process 1 in N module load events
-    cache_cleanup_interval: 1000  # Clean cache every N events
+    module_load_sampling_rate: 5
+    cache_cleanup_interval: 1000
   performance_monitor:
-    collection_interval_seconds: 10  # Collect metrics every 10 seconds
+    collection_interval_seconds: 10
 security:
   require_admin_privileges: true
   enable_audit_logging: true

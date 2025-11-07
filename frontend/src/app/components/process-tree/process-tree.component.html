@@ -98,25 +98,31 @@
     </div>
 
     <div class="tree-content">
-      <div class="tree-node" *ngFor="let node of flattenedTree" [class.inactive]="!node.process.is_active">
+      <div class="tree-node"
+           *ngFor="let node of flattenedTree"
+           [class.inactive]="!node.process.is_active"
+           [style.padding-left.rem]="node.level * 2">
         <div class="node-line">
-          <span class="tree-prefix">{{ node.prefix }}</span>
-          <span class="tree-connector">{{ node.isLast ? '└──' : '├──' }}</span>
-          <span class="process-info">
+          <div class="node-indicator" *ngIf="node.level > 0">
+            <div class="connector-line"></div>
+            <div class="node-dot"></div>
+          </div>
+          <div class="process-info">
             <span class="process-name" [class]="getThreatClass(node.process.threat_assessment.threat_level)">
+              <i class="fas fa-cube"></i>
               {{ node.process.name }}
             </span>
-            <span class="process-pid">(PID: {{ node.process.pid }})</span>
+            <span class="process-pid">PID: {{ node.process.pid }}</span>
             <span class="process-status" [class.active]="node.process.is_active">
-              [{{ node.process.is_active ? 'ACTIVE' : 'INACTIVE' }}]
+              {{ node.process.is_active ? 'ACTIVE' : 'INACTIVE' }}
             </span>
             <span class="threat-badge" [class]="getThreatClass(node.process.threat_assessment.threat_level)">
               {{ node.process.threat_assessment.threat_level }}
             </span>
             <span class="score-badge">
-              Score: {{ node.process.threat_assessment.suspicion_score.toFixed(2) }}
+              {{ node.process.threat_assessment.suspicion_score.toFixed(0) }}
             </span>
-          </span>
+          </div>
         </div>
 
         <!-- Expandable Details -->

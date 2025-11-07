@@ -15,7 +15,7 @@
           </svg>
         </div>
         <div class="stat-content">
-          <div class="stat-value">{{ stats?.total_alerts || 0 }}</div>
+          <div class="stat-value">{{ isSystemActive ? stats?.total_alerts || 0: 0 }}</div>
           <div class="stat-label">Total Alerts</div>
         </div>
       </div>
@@ -28,7 +28,7 @@
           </svg>
         </div>
         <div class="stat-content">
-          <div class="stat-value">{{ stats?.critical_alerts || 0 }}</div>
+          <div class="stat-value">{{ isSystemActive ? stats?.critical_alerts || 0: 0 }}</div>
           <div class="stat-label">Critical Alerts</div>
         </div>
       </div>
@@ -41,7 +41,7 @@
           </svg>
         </div>
         <div class="stat-content">
-          <div class="stat-value">{{ stats?.active_monitors || 0 }}</div>
+          <div class="stat-value">{{ isSystemActive ? stats?.active_monitors || 0: 0 }}</div>
           <div class="stat-label">Active Monitors</div>
         </div>
       </div>
@@ -54,7 +54,7 @@
           </svg>
         </div>
         <div class="stat-content">
-          <div class="stat-value">{{ stats?.threats_blocked || 0 }}</div>
+          <div class="stat-value">{{ isSystemActive ? stats?.threats_blocked || 0: 0 }}</div>
           <div class="stat-label">Threats Blocked</div>
         </div>
       </div>

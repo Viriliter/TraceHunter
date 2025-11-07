@@ -3,6 +3,8 @@ import { HttpClient } from '@angular/common/http';
 import { Observable, BehaviorSubject, ReplaySubject } from 'rxjs';
 import { MonitorStatus, SystemStats, SystemPerformance } from '../models/alert.model';
 import { WebsocketService } from './websocket.service';
+import { NotificationService } from './notification.service';
+import { Alert } from '../models/alert.model';
 
 @Injectable({
   providedIn: 'root'
@@ -11,6 +13,9 @@ export class MonitoringService {
   private apiUrl = '/api';
   private monitorsSubject = new BehaviorSubject<MonitorStatus[]>([]);
   public monitors$ = this.monitorsSubject.asObservable();
+
+  // Keep track of previous monitor states to detect changes
+  private previousMonitorStates = new Map<string, string>();
 
   private statsSubject = new BehaviorSubject<SystemStats>({
     total_alerts: 0,
@@ -27,7 +32,8 @@ export class MonitoringService {
 
   constructor(
     private http: HttpClient,
-    private websocketService: WebsocketService
+    private websocketService: WebsocketService,
+    private notificationService: NotificationService
   ) {
     this.initializeWebSocket();
     this.loadSystemStats();
@@ -84,6 +90,9 @@ export class MonitoringService {
         // Add new monitor
         this.monitorsSubject.next([...currentMonitors, monitor]);
       }
+
+      // Track monitor state changes for notifications
+      this.trackMonitorStateChanges(monitor);
     });
 
     // Load fallback data if WebSocket is not connected
@@ -169,6 +178,10 @@ export class MonitoringService {
     return this.http.post(`${this.apiUrl}/monitors/${monitorName}/stop`, {});
   }
 
+  getTopActiveProcesses(): Observable<any> {
+    return this.http.get(`${this.apiUrl}/monitors/process/top-active`);
+  }
+
   private getMockMonitors(): MonitorStatus[] {
     return [
       {
@@ -196,5 +209,68 @@ export class MonitoringService {
         events_processed: 0
       }
     ];
+  }
+
+  private trackMonitorStateChanges(monitor: MonitorStatus): void {
+    const previousState = this.previousMonitorStates.get(monitor.name);
+    const currentState = monitor.status;
+
+    // Only notify if state actually changed and we have a previous state
+    if (previousState && previousState !== currentState) {
+      // State has changed, create appropriate notification
+      const severity = this.getMonitorStatusSeverity(currentState);
+      const message = this.getMonitorStatusMessage(monitor.name, currentState, previousState);
+
+      const alert: Alert = {
+        id: `monitor-${monitor.name}-${Date.now()}`,
+        timestamp: new Date().toISOString(),
+        severity: severity,
+        type: 'Monitor Status',
+        message: message,
+        source: 'MonitoringService',
+        details: {
+          monitor_name: monitor.name,
+          previous_status: previousState,
+          current_status: currentState,
+          events_processed: monitor.events_processed
+        }
+      };
+
+      this.notificationService.addNotification(alert, false);
+      console.log(`📊 Monitor status change notification: ${monitor.name} ${previousState} -> ${currentState}`);
+    }
+
+    // Update the tracked state
+    this.previousMonitorStates.set(monitor.name, currentState);
+  }
+
+  private getMonitorStatusSeverity(status: string): 'critical' | 'high' | 'medium' | 'low' | 'info' {
+    switch (status) {
+      case 'error':
+        return 'high';
+      case 'inactive':
+      case 'disabled':
+        return 'medium';
+      case 'stale':
+        return 'low';
+      case 'active':
+      case 'enabled':
+        return 'info';
+      default:
+        return 'info';
+    }
+  }
+
+  private getMonitorStatusMessage(name: string, currentStatus: string, previousStatus: string): string {
+    if (currentStatus === 'error') {
+      return `⚠️ ${name} encountered an error`;
+    } else if (currentStatus === 'inactive' || currentStatus === 'disabled') {
+      return `🔴 ${name} has stopped`;
+    } else if (currentStatus === 'active' && previousStatus !== 'active') {
+      return `✅ ${name} is now active`;
+    } else if (currentStatus === 'stale') {
+      return `⏰ ${name} appears to be stale`;
+    }
+    return `${name} status changed from ${previousStatus} to ${currentStatus}`;
   }
 }

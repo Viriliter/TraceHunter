@@ -86,6 +86,12 @@ export class ProcessTreeComponent implements OnInit, OnDestroy {
   minThreatLevel: string = 'Low';
   searchQuery = '';
 
+  // Cache for search results
+  private matchingPids = new Set<string>();
+  private pidsToShow = new Set<string>();
+  private severityMatchingPids = new Set<string>();
+  private severityPidsToShow = new Set<string>();
+
   constructor(private http: HttpClient) {}
 
   ngOnInit() {
@@ -117,6 +123,11 @@ export class ProcessTreeComponent implements OnInit, OnDestroy {
   buildFlattenedTree() {
     if (!this.processTreeData) return;
 
+    // Pre-calculate which processes should be shown based on search
+    this.calculateSearchMatches();
+    // Pre-calculate which processes should be shown based on severity
+    this.calculateSeverityMatches();
+
     this.flattenedTree = [];
     const processes = this.processTreeData.processes;
     const visited = new Set<string>();
@@ -139,6 +150,127 @@ export class ProcessTreeComponent implements OnInit, OnDestroy {
     }
   }
 
+  private calculateSearchMatches() {
+    this.matchingPids.clear();
+    this.pidsToShow.clear();
+    this.severityMatchingPids.clear();
+    this.severityPidsToShow.clear();
+
+    if (!this.processTreeData || !this.searchQuery || this.searchQuery.trim().length === 0) {
+      return;
+    }
+
+    const query = this.searchQuery.toLowerCase().trim();
+    const processes = this.processTreeData.processes;
+
+    // Find all processes that match the search query
+    for (const [pid, process] of Object.entries(processes)) {
+      const matches = (
+        process.name.toLowerCase().includes(query) ||
+        process.pid.toString().includes(query) ||
+        (process.path && process.path.toLowerCase().includes(query)) ||
+        (process.process_details.command_line &&
+         process.process_details.command_line.toLowerCase().includes(query))
+      );
+
+      if (matches) {
+        this.matchingPids.add(pid);
+      }
+    }
+
+    // For each matching process, include all its ancestors and descendants
+    for (const pid of this.matchingPids) {
+      this.pidsToShow.add(pid);
+      this.addAncestors(pid);
+      this.addDescendants(pid);
+    }
+  }
+
+  private calculateSeverityMatches() {
+    this.severityMatchingPids.clear();
+    this.severityPidsToShow.clear();
+
+    if (!this.processTreeData || this.minThreatLevel === 'Low') {
+      // If minimum threat level is 'Low', all processes meet the criteria
+      return;
+    }
+
+    const threatLevels = ['Low', 'Medium', 'High', 'Critical'];
+    const minLevel = threatLevels.indexOf(this.minThreatLevel);
+    const processes = this.processTreeData.processes;
+
+    // Find all processes that meet the minimum threat level
+    for (const [pid, process] of Object.entries(processes)) {
+      const processLevel = threatLevels.indexOf(process.threat_assessment.threat_level);
+      if (processLevel >= minLevel) {
+        this.severityMatchingPids.add(pid);
+      }
+    }
+
+    // For each matching process, include all its ancestors and descendants
+    for (const pid of this.severityMatchingPids) {
+      this.severityPidsToShow.add(pid);
+      this.addSeverityAncestors(pid);
+      this.addSeverityDescendants(pid);
+    }
+  }
+
+  private addAncestors(pid: string) {
+    if (!this.processTreeData) return;
+
+    const process = this.processTreeData.processes[pid];
+    if (!process || !process.ppid) return;
+
+    const parentPid = process.ppid.toString();
+    if (this.processTreeData.processes[parentPid]) {
+      this.pidsToShow.add(parentPid);
+      this.addAncestors(parentPid);
+    }
+  }
+
+  private addDescendants(pid: string) {
+    if (!this.processTreeData) return;
+
+    const process = this.processTreeData.processes[pid];
+    if (!process) return;
+
+    for (const childPid of process.children) {
+      const childPidStr = childPid.toString();
+      if (this.processTreeData.processes[childPidStr]) {
+        this.pidsToShow.add(childPidStr);
+        this.addDescendants(childPidStr);
+      }
+    }
+  }
+
+  private addSeverityAncestors(pid: string) {
+    if (!this.processTreeData) return;
+
+    const process = this.processTreeData.processes[pid];
+    if (!process || !process.ppid) return;
+
+    const parentPid = process.ppid.toString();
+    if (this.processTreeData.processes[parentPid]) {
+      this.severityPidsToShow.add(parentPid);
+      this.addSeverityAncestors(parentPid);
+    }
+  }
+
+  private addSeverityDescendants(pid: string) {
+    if (!this.processTreeData) return;
+
+    const process = this.processTreeData.processes[pid];
+    if (!process) return;
+
+    for (const childPid of process.children) {
+      const childPidStr = childPid.toString();
+      if (this.processTreeData.processes[childPidStr]) {
+        this.severityPidsToShow.add(childPidStr);
+        this.addSeverityDescendants(childPidStr);
+      }
+    }
+  }
+
   private buildTreeRecursive(
     pid: string,
     level: number,
@@ -155,7 +287,6 @@ export class ProcessTreeComponent implements OnInit, OnDestroy {
     // Apply filters
     if (!this.shouldShowProcess(process)) return;
 
-    const prefix = parentPrefix + (isLast ? '└── ' : '├── ');
     this.flattenedTree.push({
       process,
       level,
@@ -192,21 +323,15 @@ export class ProcessTreeComponent implements OnInit, OnDestroy {
       if (systemHelpers.includes(process.name.toLowerCase())) return false;
     }
 
-    // Filter by threat level
-    const threatLevels = ['Low', 'Medium', 'High', 'Critical'];
-    const minLevel = threatLevels.indexOf(this.minThreatLevel);
-    const processLevel = threatLevels.indexOf(process.threat_assessment.threat_level);
-    if (processLevel < minLevel) return false;
+    // Filter by threat level - if severity filter is active (not 'Low'),
+    // only show processes in severityPidsToShow set
+    if (this.minThreatLevel !== 'Low' && this.severityPidsToShow.size > 0) {
+      if (!this.severityPidsToShow.has(process.pid.toString())) return false;
+    }
 
-    // Search filter
+    // Search filter - if search is active, only show processes in pidsToShow set
     if (this.searchQuery && this.searchQuery.trim().length > 0) {
-      const query = this.searchQuery.toLowerCase();
-      const matches = (
-        process.name.toLowerCase().includes(query) ||
-        process.pid.toString().includes(query) ||
-        (process.path && process.path.toLowerCase().includes(query))
-      );
-      return <boolean>matches;
+      return this.pidsToShow.has(process.pid.toString());
     }
 
     // If no search query or all filters passed, show the process
@@ -259,14 +384,6 @@ export class ProcessTreeComponent implements OnInit, OnDestroy {
     link.download = `process-tree-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
     link.click();
     URL.revokeObjectURL(url);
-  }
-
-  formatBytes(bytes: number): string {
-    if (bytes === 0) return '0 B';
-    const k = 1024;
-    const sizes = ['B', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i];
   }
 
   formatDate(dateStr: string): string {

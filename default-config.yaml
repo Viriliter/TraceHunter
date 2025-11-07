@@ -56,10 +56,7 @@ tasks:
 
 whitelist:
   processes:
-    - pycharm64.exe
-    - code.exe
-    - devenv.exe
-    - python.exe
+
   directories:
     - C:\Windows\System32\LogFiles\WMI\RtBackup\
     - C:\Users\MSI\AppData\

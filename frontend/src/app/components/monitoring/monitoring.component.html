@@ -55,6 +55,10 @@
                   <span class="metric-label">Last Update</span>
                   <span class="metric-value">{{ formatTime(monitor.last_update) }}</span>
                 </div>
+                <div class="metric">
+                  <span class="metric-label">Events Processed</span>
+                  <span class="metric-value">{{ monitor.events_processed || 0 }}</span>
+                </div>
               </div>
 
               <div class="monitor-actions">
@@ -80,6 +84,16 @@
                   </svg>
                   Stop
                 </button>
+                @if (monitor.name === 'ProcessMonitor' && isMonitorRunning(monitor)) {
+                  <button class="action-btn details-btn"
+                          (click)="viewMonitorDetails(monitor)">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                        d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+                    </svg>
+                    Details
+                  </button>
+                }
               </div>
             </div>
           }
@@ -104,6 +118,16 @@
           <div class="performance-detail">
             {{ performance?.cpu?.cores ?? 0 }} Cores
           </div>
+          <button class="performance-details-btn"
+                  *ngIf="isSystemActive"
+                  (click)="viewPerformanceDetails('CPU')"
+                  title="View top CPU-intensive processes">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+            </svg>
+            Details
+          </button>
         </div>
 
         <div class="performance-card">
@@ -119,6 +143,16 @@
           <div class="performance-detail">
             {{ (performance?.memory?.percentage ?? 0).toFixed(1) }}% Used
           </div>
+          <button class="performance-details-btn"
+                  *ngIf="isSystemActive"
+                  (click)="viewPerformanceDetails('Memory')"
+                  title="View top memory-intensive processes">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4" />
+            </svg>
+            Details
+          </button>
         </div>
 
         <div class="performance-card">
@@ -134,6 +168,16 @@
           <div class="performance-detail">
             {{ (performance?.disk?.usage ?? 0).toFixed(1) }}% Usage
           </div>
+          <button class="performance-details-btn"
+                  *ngIf="isSystemActive"
+                  (click)="viewPerformanceDetails('Disk')"
+                  title="View top disk I/O intensive processes">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+            </svg>
+            Details
+          </button>
         </div>
 
         <div class="performance-card">
@@ -149,8 +193,145 @@
           <div class="performance-detail">
             {{ performance?.network?.bandwidth ?? 0 }} Mbps Available
           </div>
+          <button class="performance-details-btn"
+                  *ngIf="isSystemActive"
+                  (click)="viewPerformanceDetails('Network')"
+                  title="View top network-intensive processes">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />
+            </svg>
+            Details
+          </button>
         </div>
       </div>
     </div>
   </div>
+
+  <!-- Process Details Modal -->
+  @if (showProcessDetails && selectedMonitor) {
+    <div class="modal-overlay" (click)="closeProcessDetails()">
+      <div class="modal-content" (click)="$event.stopPropagation()">
+        <div class="modal-header">
+          <h3>{{ selectedMonitor.name }} - Top 10 Active Processes</h3>
+          <button class="close-btn" (click)="closeProcessDetails()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="modal-body">
+          @if (loadingProcesses) {
+            <div class="loading-state">
+              <div class="spinner"></div>
+              <p>Loading process information...</p>
+            </div>
+          } @else if (topProcesses.length === 0) {
+            <div class="empty-state">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+              </svg>
+              <p>No process data available</p>
+            </div>
+          } @else {
+            <div class="process-grid">
+              @for (process of topProcesses; track process.pid) {
+                <div class="process-widget">
+                  <div class="process-widget-header">
+                    <div class="process-icon">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                          d="M9 3v2m6-2v2M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h10a2 2 0 002-2v-6a2 2 0 00-2-2H9zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                      </svg>
+                    </div>
+                    <div class="process-header-info">
+                      <h4 class="process-name" [title]="process.name">{{ process.name }}</h4>
+                      <span class="process-pid">PID: {{ process.pid }}</span>
+                    </div>
+                    <div class="threat-badge" [style.background]="getThreatLevelColor(process.threat_level) + '20'"
+                         [style.color]="getThreatLevelColor(process.threat_level)">
+                      {{ process.threat_level }}
+                    </div>
+                  </div>
+
+                  <div class="process-stats">
+                    <div class="stat-row">
+                      <div class="stat-item">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" class="stat-icon">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M13 10V3L4 14h7v7l9-11h-7z" />
+                        </svg>
+                        <div class="stat-info">
+                          <span class="stat-label">Events</span>
+                          <span class="stat-value">{{ process.event_count }}</span>
+                        </div>
+                      </div>
+                      <div class="stat-item">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" class="stat-icon">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                        </svg>
+                        <div class="stat-info">
+                          <span class="stat-label">CPU</span>
+                          <span class="stat-value">{{ process.cpu_percent }}%</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="stat-row">
+                      <div class="stat-item">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" class="stat-icon">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4" />
+                        </svg>
+                        <div class="stat-info">
+                          <span class="stat-label">Memory</span>
+                          <span class="stat-value">{{ formatMemory(process.memory_mb) }}</span>
+                        </div>
+                      </div>
+                      <div class="stat-item">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" class="stat-icon">
+                          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
+                        </svg>
+                        <div class="stat-info">
+                          <span class="stat-label">Threads</span>
+                          <span class="stat-value">{{ process.num_threads }}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="process-footer">
+                    <div class="footer-item">
+                      <span class="footer-label">Status:</span>
+                      <span class="footer-value status-badge"
+                            [style.background]="getStatusColor(process.status) + '20'"
+                            [style.color]="getStatusColor(process.status)">
+                        {{ process.status }}
+                      </span>
+                    </div>
+                    <div class="footer-item">
+                      <span class="footer-label">Children:</span>
+                      <span class="footer-value">{{ process.children_count }}</span>
+                    </div>
+                  </div>
+
+                  <div class="process-path" [title]="process.path">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                        d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
+                    </svg>
+                    <span>{{ process.path }}</span>
+                  </div>
+                </div>
+              }
+            </div>
+          }
+        </div>
+      </div>
+    </div>
+  }
 </div>

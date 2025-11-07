@@ -1,4 +1,17 @@
-<div class="settings-page">
+<div class="settings-page" [class.disabled-content]="!isSystemActive">
+  <!-- System Inactive Overlay -->
+  <div *ngIf="!isSystemActive" class="inactive-overlay">
+    <div class="inactive-message">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" class="inactive-icon">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+          d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+      </svg>
+      <h3>System Inactive</h3>
+      <p>Settings cannot be modified while the system is inactive.</p>
+      <p class="inactive-hint">Please wait for the system to become active before making changes.</p>
+    </div>
+  </div>
+
   <div class="page-header">
     <div>
       <h2>Settings</h2>
@@ -31,7 +44,7 @@
             <p class="setting-description">Automatically respond to detected threats</p>
           </div>
           <label class="toggle">
-            <input type="checkbox" [(ngModel)]="config.response!.auto_response_enabled">
+            <input type="checkbox" [(ngModel)]="config.response!.auto_response_enabled" [disabled]="!isSystemActive">
             <span class="toggle-slider"></span>
           </label>
         </div>
@@ -42,7 +55,7 @@
             <p class="setting-description">Enable machine learning-based detection</p>
           </div>
           <label class="toggle">
-            <input type="checkbox" [(ngModel)]="config.detection!.enable_machine_learning">
+            <input type="checkbox" [(ngModel)]="detection.enable_machine_learning" [disabled]="!isSystemActive">
             <span class="toggle-slider"></span>
           </label>
         </div>
@@ -52,9 +65,27 @@
             <label class="setting-label">Entropy Threshold</label>
             <p class="setting-description">Files with entropy above this value are flagged (0-8)</p>
           </div>
-          <input type="number" class="setting-input"
-                 [(ngModel)]="config.detection!.entropy_threshold"
-                 min="0" max="8" step="0.1">
+          <div class="spinbox-wrapper">
+            <input type="number" class="setting-input"
+                   [(ngModel)]="detection.entropy_threshold"
+                   min="0" max="8" step="0.1" [disabled]="!isSystemActive">
+            <div class="spinbox-controls" *ngIf="isSystemActive">
+              <button class="spinbox-btn" type="button"
+                      (click)="incrementValue('entropy_threshold', 0.1, 8)"
+                      [disabled]="detection.entropy_threshold >= 8">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                  <polyline points="18 15 12 9 6 15"></polyline>
+                </svg>
+              </button>
+              <button class="spinbox-btn" type="button"
+                      (click)="decrementValue('entropy_threshold', 0.1, 0)"
+                      [disabled]="detection.entropy_threshold <= 0">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </button>
+            </div>
+          </div>
         </div>
 
         <div class="setting-item">
@@ -62,9 +93,26 @@
             <label class="setting-label">File Operation Threshold</label>
             <p class="setting-description">Number of file operations per second to trigger alert</p>
           </div>
-          <input type="number" class="setting-input"
-                 [(ngModel)]="config.detection!.file_operation_threshold"
-                 min="1" step="1">
+          <div class="spinbox-wrapper">
+            <input type="number" class="setting-input"
+                   [(ngModel)]="detection.file_operation_threshold"
+                   min="1" step="1" [disabled]="!isSystemActive">
+            <div class="spinbox-controls" *ngIf="isSystemActive">
+              <button class="spinbox-btn" type="button"
+                      (click)="incrementValue('file_operation_threshold', 1)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                  <polyline points="18 15 12 9 6 15"></polyline>
+                </svg>
+              </button>
+              <button class="spinbox-btn" type="button"
+                      (click)="decrementValue('file_operation_threshold', 1, 1)"
+                      [disabled]="detection.file_operation_threshold <= 1">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </button>
+            </div>
+          </div>
         </div>
 
         <div class="setting-item">
@@ -72,9 +120,26 @@
             <label class="setting-label">Rapid Deletion Threshold</label>
             <p class="setting-description">Number of deletions in time window to trigger alert</p>
           </div>
-          <input type="number" class="setting-input"
-                 [(ngModel)]="config.detection!.rapid_deletion_threshold"
-                 min="1" step="1">
+          <div class="spinbox-wrapper">
+            <input type="number" class="setting-input"
+                   [(ngModel)]="detection.rapid_deletion_threshold"
+                   min="1" step="1" [disabled]="!isSystemActive">
+            <div class="spinbox-controls" *ngIf="isSystemActive">
+              <button class="spinbox-btn" type="button"
+                      (click)="incrementValue('rapid_deletion_threshold', 1)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                  <polyline points="18 15 12 9 6 15"></polyline>
+                </svg>
+              </button>
+              <button class="spinbox-btn" type="button"
+                      (click)="decrementValue('rapid_deletion_threshold', 1, 1)"
+                      [disabled]="detection.rapid_deletion_threshold <= 1">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </button>
+            </div>
+          </div>
         </div>
 
         <div class="setting-item">
@@ -82,9 +147,26 @@
             <label class="setting-label">Time Window (seconds)</label>
             <p class="setting-description">Time window for behavioral analysis</p>
           </div>
-          <input type="number" class="setting-input"
-                 [(ngModel)]="config.detection!.time_window_seconds"
-                 min="1" step="1">
+          <div class="spinbox-wrapper">
+            <input type="number" class="setting-input"
+                   [(ngModel)]="detection.time_window_seconds"
+                   min="1" step="1" [disabled]="!isSystemActive">
+            <div class="spinbox-controls" *ngIf="isSystemActive">
+              <button class="spinbox-btn" type="button"
+                      (click)="incrementValue('time_window_seconds', 1)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                  <polyline points="18 15 12 9 6 15"></polyline>
+                </svg>
+              </button>
+              <button class="spinbox-btn" type="button"
+                      (click)="decrementValue('time_window_seconds', 1, 1)"
+                      [disabled]="detection.time_window_seconds <= 1">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </button>
+            </div>
+          </div>
         </div>
 
         <div class="setting-item">
@@ -92,9 +174,27 @@
             <label class="setting-label">Alert Score Threshold</label>
             <p class="setting-description">Suspicion score threshold to generate alerts (0-100)</p>
           </div>
-          <input type="number" class="setting-input"
-                 [(ngModel)]="config.detection!.suspicion_score_alert_threshold"
-                 min="0" max="100" step="1">
+          <div class="spinbox-wrapper">
+            <input type="number" class="setting-input"
+                   [(ngModel)]="detection.suspicion_score_alert_threshold"
+                   min="0" max="100" step="1" [disabled]="!isSystemActive">
+            <div class="spinbox-controls" *ngIf="isSystemActive">
+              <button class="spinbox-btn" type="button"
+                      (click)="incrementValue('suspicion_score_alert_threshold', 1, 100)"
+                      [disabled]="detection.suspicion_score_alert_threshold >= 100">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                  <polyline points="18 15 12 9 6 15"></polyline>
+                </svg>
+              </button>
+              <button class="spinbox-btn" type="button"
+                      (click)="decrementValue('suspicion_score_alert_threshold', 1, 0)"
+                      [disabled]="detection.suspicion_score_alert_threshold <= 0">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -111,7 +211,8 @@
           <label class="toggle">
             <input type="checkbox"
                    [checked]="getTaskEnabled('FilesystemMonitor')"
-                   (change)="setTaskEnabled('FilesystemMonitor', $any($event.target).checked)">
+                   (change)="setTaskEnabled('FilesystemMonitor', $any($event.target).checked)"
+                   [disabled]="!isSystemActive">
             <span class="toggle-slider"></span>
           </label>
         </div>
@@ -124,7 +225,8 @@
           <label class="toggle">
             <input type="checkbox"
                    [checked]="getTaskEnabled('IOMonitor')"
-                   (change)="setTaskEnabled('IOMonitor', $any($event.target).checked)">
+                   (change)="setTaskEnabled('IOMonitor', $any($event.target).checked)"
+                   [disabled]="!isSystemActive">
             <span class="toggle-slider"></span>
           </label>
         </div>
@@ -137,7 +239,8 @@
           <label class="toggle">
             <input type="checkbox"
                    [checked]="getTaskEnabled('PerformanceMonitor')"
-                   (change)="setTaskEnabled('PerformanceMonitor', $any($event.target).checked)">
+                   (change)="setTaskEnabled('PerformanceMonitor', $any($event.target).checked)"
+                   [disabled]="!isSystemActive">
             <span class="toggle-slider"></span>
           </label>
         </div>
@@ -150,7 +253,8 @@
           <label class="toggle">
             <input type="checkbox"
                    [checked]="getTaskEnabled('RegistryMonitor')"
-                   (change)="setTaskEnabled('RegistryMonitor', $any($event.target).checked)">
+                   (change)="setTaskEnabled('RegistryMonitor', $any($event.target).checked)"
+                   [disabled]="!isSystemActive">
             <span class="toggle-slider"></span>
           </label>
         </div>
@@ -163,7 +267,8 @@
           <label class="toggle">
             <input type="checkbox"
                    [checked]="getTaskEnabled('ProcessMonitor')"
-                   (change)="setTaskEnabled('ProcessMonitor', $any($event.target).checked)">
+                   (change)="setTaskEnabled('ProcessMonitor', $any($event.target).checked)"
+                   [disabled]="!isSystemActive">
             <span class="toggle-slider"></span>
           </label>
         </div>
@@ -176,7 +281,8 @@
           <label class="toggle">
             <input type="checkbox"
                    [checked]="getTaskEnabled('TestMonitor')"
-                   (change)="setTaskEnabled('TestMonitor', $any($event.target).checked)">
+                   (change)="setTaskEnabled('TestMonitor', $any($event.target).checked)"
+                   [disabled]="!isSystemActive">
             <span class="toggle-slider"></span>
           </label>
         </div>
@@ -193,7 +299,7 @@
             <p class="setting-description">Enable logging to console output</p>
           </div>
           <label class="toggle">
-            <input type="checkbox" [(ngModel)]="config.logging!.console!.enabled">
+            <input type="checkbox" [(ngModel)]="config.logging!.console!.enabled" [disabled]="!isSystemActive">
             <span class="toggle-slider"></span>
           </label>
         </div>
@@ -204,28 +310,27 @@
             <p class="setting-description">Enable logging to file</p>
           </div>
           <label class="toggle">
-            <input type="checkbox" [(ngModel)]="config.logging!.file!.enabled">
+            <input type="checkbox" [(ngModel)]="config.logging!.file!.enabled" [disabled]="!isSystemActive">
             <span class="toggle-slider"></span>
           </label>
         </div>
 
         <div class="setting-item">
           <div class="setting-info">
-            <label class="setting-label">Log Level</label>
-            <p class="setting-description">Minimum log level to record (0=TRACE, 1=DEBUG, 2=INFO, 3=WARNING, 4=ERROR)</p>
-          </div>
-          <input type="number" class="setting-input"
-                 [(ngModel)]="config.logging!.level"
-                 min="0" max="4" step="1">
-        </div>
-
-        <div class="setting-item">
-          <div class="setting-info">
             <label class="setting-label">Log File Path</label>
-            <p class="setting-description">Path to log file</p>
+            <p class="setting-description">Path to the log file</p>
           </div>
-          <input type="text" class="setting-input"
-                 [(ngModel)]="config.logging!.file!.path">
+          <div style="display:flex;gap:.5rem;align-items:center;min-width:200px;">
+            <input type="text" class="setting-input"
+                   [(ngModel)]="config.logging!.file!.path" [disabled]="!isSystemActive"
+                   style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+            <button class="btn-icon btn-browse" type="button" (click)="openLogFileBrowserFromInput()" [disabled]="!isSystemActive" title="Browse for log file">
+              <!-- Simple folder-open icon for browsing files -->
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+              </svg>
+            </button>
+          </div>
         </div>
 
         <div class="setting-item">
@@ -235,17 +340,7 @@
           </div>
           <input type="number" class="setting-input"
                  [(ngModel)]="config.logging!.file!.max_size_mb"
-                 min="1" step="1">
-        </div>
-
-        <div class="setting-item">
-          <div class="setting-info">
-            <label class="setting-label">Backup Count</label>
-            <p class="setting-description">Number of rotated log files to keep</p>
-          </div>
-          <input type="number" class="setting-input"
-                 [(ngModel)]="config.logging!.file!.backup_count"
-                 min="1" step="1">
+                 min="1" step="1" [disabled]="!isSystemActive">
         </div>
       </div>
     </div>
@@ -257,39 +352,112 @@
         <div class="setting-item-full">
           <div class="setting-info">
             <label class="setting-label">Whitelisted Processes</label>
-            <p class="setting-description">Processes that are excluded from monitoring (one per line)</p>
+            <p class="setting-description">Processes that are excluded from monitoring (select using the file browser)</p>
           </div>
-          <textarea class="setting-textarea"
-                    [ngModel]="config.whitelist?.processes?.join('\n')"
-                    (ngModelChange)="updateWhitelistProcesses($event)"
-                    rows="6"></textarea>
+          <div class="whitelist-wrapper">
+            <div class="whitelist-list">
+              <div class="whitelist-item" *ngFor="let process of config.whitelist?.processes; let i = index"
+                   [class.path-valid]="isPathValid(process)"
+                   [class.path-invalid]="isPathInvalid(process)"
+                   [class.path-checking]="isPathChecking(process)">
+                <input class="whitelist-text path-input" type="text" [value]="process" readonly
+                       title="{{ process }}">
+                <div class="path-actions">
+                   <button class="btn-remove" (click)="removeWhitelistProcess(process)" [disabled]="!isSystemActive" title="Remove">
+                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                             d="M6 18L18 6M6 6l12 12"></path>
+                     </svg>
+                   </button>
+                 </div>
+              </div>
+            </div>
+            <button class="btn btn-primary btn-add" (click)="addWhitelistProcess()" [disabled]="!isSystemActive">
+              Add Process
+            </button>
+          </div>
         </div>
 
         <div class="setting-item-full">
           <div class="setting-info">
             <label class="setting-label">Whitelisted Directories</label>
-            <p class="setting-description">Directories that are excluded from monitoring (one per line)</p>
+            <p class="setting-description">Directories that are excluded from monitoring (select using the folder browser)</p>
           </div>
-          <textarea class="setting-textarea"
-                    [ngModel]="config.whitelist?.directories?.join('\n')"
-                    (ngModelChange)="updateWhitelistDirectories($event)"
-                    rows="6"></textarea>
+          <div class="whitelist-wrapper">
+            <div class="whitelist-list">
+              <div class="whitelist-item" *ngFor="let dir of config.whitelist?.directories; let i = index"
+                   [class.path-valid]="isPathValid(dir)"
+                   [class.path-invalid]="isPathInvalid(dir)"
+                   [class.path-checking]="isPathChecking(dir)">
+                <input class="whitelist-text path-input" type="text" [value]="dir" readonly
+                       title="{{ dir }}">
+                <div class="path-actions">
+                   <button class="btn-remove" (click)="removeWhitelistDirectory(dir)" [disabled]="!isSystemActive" title="Remove">
+                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                             d="M6 18L18 6M6 6l12 12"></path>
+                     </svg>
+                   </button>
+                 </div>
+              </div>
+            </div>
+            <button class="btn btn-primary btn-add" (click)="addWhitelistDirectory()" [disabled]="!isSystemActive">
+              Add Directory
+            </button>
+          </div>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Actions -->
+  <!-- Action Buttons -->
   <div class="settings-actions">
-    <button class="btn btn-primary" (click)="saveSettings()" [disabled]="isLoading">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-          d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4" />
-      </svg>
-      {{ isLoading ? 'Saving...' : 'Save Settings' }}
+    <button class="btn btn-primary" (click)="saveSettings()" [disabled]="isLoading || !isSystemActive">
+      <span *ngIf="!isLoading">Save Settings</span>
+      <span *ngIf="isLoading">Saving...</span>
     </button>
-    <button class="btn btn-secondary" (click)="resetSettings()" [disabled]="isLoading">
+    <button class="btn btn-secondary" (click)="resetSettings()" [disabled]="isLoading || !isSystemActive">
       Reset to Defaults
     </button>
   </div>
+
+  <!-- Directory Browser Modal -->
+  <div class="browser-modal" *ngIf="showDirectoryBrowser">
+    <div class="browser-content">
+      <div class="browser-header">
+        <h3>{{ browserType === 'process' ? 'Select Process (file)' : 'Select Directory' }}</h3>
+        <div class="current-path">{{ currentBrowserPath }}</div>
+      </div>
+      <div class="browser-body">
+        <div class="browser-path-bar">
+          <button class="btn-path-up" (click)="navigateToParent()" [disabled]="!currentBrowserPath">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7l5-5 5 5M12 2v20"/></svg>
+            Up
+          </button>
+        </div>
+        <div *ngIf="browserLoading" class="loading-overlay"><div class="spinner"></div><p>Loading...</p></div>
+        <div *ngIf="!browserLoading">
+          <div *ngFor="let entry of filteredBrowserEntries" (click)="selectBrowserEntry(entry)" [class.entry-directory]="entry.is_directory" class="browser-entry">
+            <svg *ngIf="entry.is_directory" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 0 0 2 2h14"/></svg>
+            <svg *ngIf="!entry.is_directory" viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/></svg>
+            <div style="flex:1;word-break:break-all">{{ entry.name }}</div>
+          </div>
+        </div>
+      </div>
+      <div class="browser-footer">
+        <button class="btn btn-secondary" (click)="closeDirectoryBrowser()">Cancel</button>
+        <button class="btn btn-primary" *ngIf="browserType === 'directory'" (click)="selectCurrentDirectory()">Select This Directory</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden native file inputs (Windows native picker via browser input). These are triggered by the Add/Browse buttons to open the OS file dialog. -->
+  <input type="file" id="processFileInput" style="display:none" (change)="onProcessFilePicked($event)" />
+  <!-- directory picker: webkitdirectory is supported in Chromium-based browsers; set attributes programmatically in TS to avoid template warnings -->
+  <input type="file" id="directoryPickerInput" style="display:none" (change)="onDirectoryPicked($event)" />
+  <!-- log file picker -->
+  <input type="file" id="logFileInput" style="display:none" (change)="onLogFilePicked($event)" />
+
+  <!-- Action Buttons -->
+  <div style="display:none"></div>
 </div>

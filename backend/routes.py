@@ -7,12 +7,14 @@ from flask_socketio import SocketIO, emit
 
 from backend import LogManager
 from backend.core.channel import Channel
+from backend.core.config_validator import ConfigValidator
 from backend.core.event import EventType
 from backend.core.message_broker import MessageBroker
 from backend.core.task_manager import TaskManager
 from backend.core.configuration_manager import ConfigurationManager
 from backend.core.session_manager import SessionManager
 from backend.core.system_indexer import SystemIndexer
+from backend.version import get_version_info, get_version, get_credits
 
 # Create blueprint
 main_bp = Blueprint("main", __name__)
@@ -264,7 +266,7 @@ def get_config():
 
 @main_bp.route("/api/config", methods=["PUT"])
 def update_config():
-    """Update configuration settings"""
+    """Update configuration settings with validation"""
     try:
         from flask import request
         data = request.get_json()
@@ -273,6 +275,16 @@ def update_config():
             return jsonify({
                 "success": False,
                 "error": "No data provided"
+            }), 400
+
+        # Validate configuration before saving
+        is_valid, validation_errors = ConfigValidator.validate_config(data)
+
+        if not is_valid:
+            return jsonify({
+                "success": False,
+                "error": "Configuration validation failed",
+                "validation_errors": validation_errors
             }), 400
 
         config = ConfigurationManager.get()
@@ -421,6 +433,88 @@ def get_process_tree():
             "orphaned_pids": []
         })
 
+@main_bp.route("/api/monitors/process/top-active", methods=["GET"])
+def get_top_active_processes():
+    """Return top 10 most active processes based on event count"""
+    try:
+        from backend.core.session_manager import SessionManager
+        import psutil
+
+        session_manager = SessionManager.get()
+        detection_engine = session_manager.get_task("DetectionEngine")
+
+        if detection_engine and hasattr(detection_engine, 'process_tree'):
+            process_tree = detection_engine.process_tree
+
+            # Get all processes with their event counts
+            process_stats = []
+            for pid, node in process_tree._processes.items():
+                try:
+                    # Try to get live process info
+                    if psutil.pid_exists(pid):
+                        try:
+                            proc = psutil.Process(pid)
+                            cpu_percent = proc.cpu_percent(interval=0.1)
+                            memory_info = proc.memory_info()
+                            memory_mb = memory_info.rss / (1024 * 1024)
+                            status = proc.status()
+                            num_threads = proc.num_threads()
+                        except (psutil.NoSuchProcess, psutil.AccessDenied):
+                            cpu_percent = 0
+                            memory_mb = 0
+                            status = "unknown"
+                            num_threads = 0
+                    else:
+                        cpu_percent = 0
+                        memory_mb = 0
+                        status = "terminated"
+                        num_threads = 0
+
+                    process_stats.append({
+                        "pid": pid,
+                        "name": node.name,
+                        "path": node.path or "Unknown",
+                        "parent_pid": node.ppid,
+                        "event_count": node.event_count,
+                        "threat_level": node.threat_level.name if node.threat_level else "Low",
+                        "cpu_percent": round(cpu_percent, 2),
+                        "memory_mb": round(memory_mb, 2),
+                        "status": status,
+                        "num_threads": num_threads,
+                        "creation_time": node.creation_time.isoformat() if node.creation_time else None,
+                        "children_count": len(node.children)
+                    })
+                except Exception as e:
+                    LogManager().trace(f"Error getting stats for PID {pid}: {e}")
+                    continue
+
+            # Sort by event count and get top 10
+            top_processes = sorted(process_stats, key=lambda x: x["event_count"], reverse=True)[:10]
+
+            return jsonify({
+                "success": True,
+                "processes": top_processes,
+                "total_processes": len(process_stats),
+                "timestamp": datetime.now().isoformat()
+            })
+        else:
+            return jsonify({
+                "success": False,
+                "error": "Detection engine not available",
+                "processes": [],
+                "total_processes": 0,
+                "timestamp": datetime.now().isoformat()
+            })
+    except Exception as e:
+        LogManager().error(f"Error fetching top active processes: {e}")
+        return jsonify({
+            "success": False,
+            "error": str(e),
+            "processes": [],
+            "total_processes": 0,
+            "timestamp": datetime.now().isoformat()
+        })
+
 @main_bp.route("/api/indexing/status", methods=["GET"])
 def get_indexing_status():
     """Get current status of system indexing"""
@@ -492,6 +586,209 @@ def stop_indexing():
         })
     except Exception as e:
         LogManager().error(f"Error stopping indexing: {e}")
+        return jsonify({
+            "success": False,
+            "error": str(e)
+        }), 500
+
+@main_bp.route("/api/version", methods=["GET"])
+def get_version_endpoint():
+    """Get version and credits information"""
+    try:
+        version_info = get_version_info()
+        credits = get_credits()
+
+        return jsonify({
+            "success": True,
+            "version": version_info,
+            "credits": credits
+        })
+    except Exception as e:
+        LogManager().error(f"Error fetching version information: {e}")
+        return jsonify({
+            "success": False,
+            "error": str(e)
+        }), 500
+
+@main_bp.route("/api/config/constraints", methods=["GET"])
+def get_config_constraints():
+    """Get parameter constraints for frontend validation"""
+    try:
+        constraints = ConfigValidator.get_parameter_constraints()
+        return jsonify({
+            "success": True,
+            "constraints": constraints
+        })
+    except Exception as e:
+        LogManager().error(f"Error fetching config constraints: {e}")
+        return jsonify({
+            "success": False,
+            "error": str(e)
+        }), 500
+
+@main_bp.route("/api/validate/whitelist", methods=["POST"])
+def validate_whitelist():
+    """Validate whitelist paths"""
+    try:
+        from flask import request
+        data = request.get_json()
+
+        processes = data.get('processes', [])
+        directories = data.get('directories', [])
+
+        validation_results = ConfigValidator.validate_whitelist(processes, directories)
+
+        return jsonify({
+            "success": True,
+            "validation": validation_results
+        })
+    except Exception as e:
+        LogManager().error(f"Error validating whitelist: {e}")
+        return jsonify({
+            "success": False,
+            "error": str(e)
+        }), 500
+
+@main_bp.route("/api/validate/path", methods=["POST"])
+def validate_path():
+    """Validate a single path"""
+    try:
+        from flask import request
+        data = request.get_json()
+
+        path = data.get('path', '')
+        path_type = data.get('type', 'file')  # 'file', 'directory', or 'process'
+
+        if path_type == 'process':
+            is_valid, message, metadata = ConfigValidator.validate_process_path(path)
+        elif path_type == 'directory':
+            is_valid, message, metadata = ConfigValidator.validate_directory_path(path)
+        else:
+            exists, normalized, metadata = ConfigValidator.validate_path(path)
+            is_valid = exists
+            message = "Path exists" if exists else "Path not found"
+
+        return jsonify({
+            "success": True,
+            "valid": is_valid,
+            "message": message,
+            "metadata": metadata
+        })
+    except Exception as e:
+        LogManager().error(f"Error validating path: {e}")
+        return jsonify({
+            "success": False,
+            "error": str(e)
+        }), 500
+
+@main_bp.route("/api/browse/directory", methods=["POST"])
+def browse_directory():
+    """Browse directories for selection"""
+    try:
+        from flask import request
+        data = request.get_json() or {}  # Handle None case
+
+        current_path = data.get('path', '')
+
+        # If path is empty or not provided, default to user's Documents folder
+        if not current_path:
+            # Try to get Documents folder, fallback to home directory
+            if os.name == 'nt':  # Windows
+                try:
+                    # Method 1: Try Windows Registry
+                    import winreg
+                    key = winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                        r'Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders')
+                    documents_path = winreg.QueryValueEx(key, 'Personal')[0]
+                    winreg.CloseKey(key)
+                    if os.path.exists(documents_path) and os.path.isdir(documents_path):
+                        current_path = documents_path
+                    else:
+                        raise ValueError("Documents path from registry is invalid")
+                except Exception as reg_error:
+                    LogManager().trace(f"Could not read Documents path from registry: {reg_error}")
+                    # Method 2: Try standard Windows path
+                    try:
+                        user_profile = os.environ.get('USERPROFILE')
+                        if user_profile:
+                            docs = os.path.join(user_profile, 'Documents')
+                            if os.path.exists(docs) and os.path.isdir(docs):
+                                current_path = docs
+                            else:
+                                current_path = user_profile
+                        else:
+                            # Method 3: Last resort - use home directory
+                            current_path = os.path.expanduser('~')
+                    except Exception as env_error:
+                        LogManager().trace(f"Could not get user profile from environment: {env_error}")
+                        current_path = os.path.expanduser('~')
+            else:
+                # For Linux/Mac, use Documents if it exists
+                docs = os.path.join(os.path.expanduser('~'), 'Documents')
+                current_path = docs if os.path.exists(docs) else os.path.expanduser('~')
+        else:
+            current_path = os.path.expanduser(current_path)
+
+        # Security check - ensure path is absolute and exists
+        if not os.path.isabs(current_path):
+            current_path = os.path.abspath(current_path)
+
+        # Additional safety check: if path still doesn't exist or is not a directory, use a safe default
+        if not os.path.exists(current_path) or not os.path.isdir(current_path):
+            LogManager().warning(f"Browse directory: Invalid path '{current_path}', using safe default")
+            # Use C:\ as absolute fallback on Windows, / on Unix
+            current_path = 'C:\\' if os.name == 'nt' else '/'
+
+        if not os.path.exists(current_path):
+            LogManager().error(f"Browse directory: Path does not exist: {current_path}")
+            return jsonify({
+                "success": False,
+                "error": f"Path does not exist: {current_path}"
+            }), 400
+
+        # If path is a file, get its parent directory
+        if os.path.isfile(current_path):
+            current_path = os.path.dirname(current_path)
+
+        # List directories and files
+        try:
+            entries = []
+            for entry in os.listdir(current_path):
+                full_path = os.path.join(current_path, entry)
+                try:
+                    is_dir = os.path.isdir(full_path)
+                    entries.append({
+                        'name': entry,
+                        'path': full_path,
+                        'is_directory': is_dir,
+                        'is_file': os.path.isfile(full_path)
+                    })
+                except (PermissionError, OSError):
+                    # Skip entries we can't access
+                    continue
+
+            # Sort: directories first, then files
+            entries.sort(key=lambda x: (not x['is_directory'], x['name'].lower()))
+
+            # Get parent directory
+            parent_path = os.path.dirname(current_path) if current_path != os.path.dirname(current_path) else None
+
+            return jsonify({
+                "success": True,
+                "current_path": current_path,
+                "parent_path": parent_path,
+                "entries": entries
+            })
+        except PermissionError:
+            LogManager().warning(f"Browse directory: Permission denied for path: {current_path}")
+            return jsonify({
+                "success": False,
+                "error": "Permission denied"
+            }), 403
+    except Exception as e:
+        LogManager().error(f"Error browsing directory: {e}")
+        import traceback
+        LogManager().error(f"Traceback: {traceback.format_exc()}")
         return jsonify({
             "success": False,
             "error": str(e)

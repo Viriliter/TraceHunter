@@ -1,8 +1,14 @@
 from setuptools import setup, find_packages
+import os
+import sys
+
+# Add backend directory to path to import version
+sys.path.insert(0, os.path.abspath(os.path.dirname(__file__)))
+from backend.version import __version__, __author__, __description__, __license__
 
 setup(
     name='RansomwareDetector',
-    version='0.1',
+    version=__version__,
     packages=find_packages(),
     include_package_data=True,
     install_requires=[
@@ -17,7 +23,7 @@ setup(
             'ransomware-detector=run:main',
         ],
     },
-    author='Viriliter',
-    description='Ransomware activity detection and monitoring tool',
-    license='MIT',
+    author=__author__,
+    description=__description__,
+    license=__license__,
 )

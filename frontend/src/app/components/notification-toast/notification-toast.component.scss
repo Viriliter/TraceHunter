@@ -1,0 +1,316 @@
+.toast-container {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.toast-notification {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  min-width: 350px;
+  max-width: 400px;
+  padding: 16px;
+  background: var(--card-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4),
+              0 0 0 1px rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(10px);
+  pointer-events: all;
+  overflow: hidden;
+
+  // Windows-style slide-in animation from bottom-right
+  animation: slideInFromBottomRight 0.4s cubic-bezier(0.16, 1, 0.3, 1),
+             fadeIn 0.3s ease;
+
+  &::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 4px;
+    border-radius: 12px 0 0 12px;
+  }
+
+  &.severity-critical {
+    border-color: rgba(239, 68, 68, 0.4);
+
+    &::before {
+      background: var(--danger-color);
+      box-shadow: 0 0 12px var(--danger-color);
+    }
+
+    .toast-icon {
+      background: rgba(239, 68, 68, 0.15);
+
+      svg {
+        color: var(--danger-color);
+        animation: pulse 2s infinite;
+      }
+    }
+  }
+
+  &.severity-high {
+    border-color: rgba(249, 115, 22, 0.4);
+
+    &::before {
+      background: var(--warning-color);
+      box-shadow: 0 0 12px var(--warning-color);
+    }
+
+    .toast-icon {
+      background: rgba(249, 115, 22, 0.15);
+
+      svg {
+        color: var(--warning-color);
+      }
+    }
+  }
+
+  &.severity-medium {
+    border-color: rgba(234, 179, 8, 0.4);
+
+    &::before {
+      background: #eab308;
+    }
+
+    .toast-icon {
+      background: rgba(234, 179, 8, 0.15);
+
+      svg {
+        color: #eab308;
+      }
+    }
+  }
+
+  &.severity-low,
+  &.severity-info {
+    border-color: rgba(59, 130, 246, 0.4);
+
+    &::before {
+      background: var(--primary-color);
+    }
+
+    .toast-icon {
+      background: rgba(59, 130, 246, 0.15);
+
+      svg {
+        color: var(--primary-color);
+      }
+    }
+  }
+}
+
+.toast-icon {
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  svg {
+    width: 24px;
+    height: 24px;
+    stroke-width: 2;
+  }
+}
+
+.toast-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.toast-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+  gap: 8px;
+}
+
+.toast-title {
+  font-weight: 700;
+  font-size: 0.875rem;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.toast-severity {
+  font-size: 0.625rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.toast-message {
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  margin-bottom: 6px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.toast-process {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  padding: 4px 8px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 6px;
+  width: fit-content;
+
+  svg {
+    width: 14px;
+    height: 14px;
+    stroke-width: 2;
+    flex-shrink: 0;
+  }
+}
+
+.toast-close {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.2s ease;
+
+  svg {
+    width: 16px;
+    height: 16px;
+    color: var(--text-secondary);
+    stroke-width: 2;
+  }
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.1);
+
+    svg {
+      color: var(--text-primary);
+    }
+  }
+}
+
+.toast-progress {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.1);
+
+  &::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 100%;
+    background: linear-gradient(90deg, var(--primary-color), var(--warning-color));
+    animation: progress 5s linear;
+  }
+}
+
+// Windows-style slide in from bottom-right corner
+@keyframes slideInFromBottomRight {
+  0% {
+    transform: translate(120%, 50px);
+    opacity: 0;
+  }
+  60% {
+    transform: translate(-8px, 0);
+    opacity: 1;
+  }
+  80% {
+    transform: translate(4px, 0);
+  }
+  100% {
+    transform: translate(0, 0);
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.7;
+    transform: scale(1.05);
+  }
+}
+
+@keyframes progress {
+  from {
+    width: 100%;
+  }
+  to {
+    width: 0%;
+  }
+}
+
+@media (max-width: 640px) {
+  .toast-container {
+    left: 16px;
+    right: 16px;
+    bottom: 16px;
+  }
+
+  .toast-notification {
+    min-width: 100%;
+    max-width: 100%;
+  }
+
+  @keyframes slideInFromBottomRight {
+    0% {
+      transform: translate(0, 100%);
+      opacity: 0;
+    }
+    60% {
+      transform: translate(0, -8px);
+      opacity: 1;
+    }
+    80% {
+      transform: translate(0, 4px);
+    }
+    100% {
+      transform: translate(0, 0);
+    }
+  }
+}
+

@@ -1,11 +1,15 @@
 import { Component, OnInit, OnDestroy } from '@angular/core';
+import { CommonModule } from '@angular/common';
 import { Subscription } from 'rxjs';
 import { WebsocketService } from '../../services/websocket.service';
+import { NotificationService } from '../../services/notification.service';
+import { NotificationPanelComponent } from '../notification-panel/notification-panel.component';
+import { VersionService } from '../../services/version.service';
 
 @Component({
   selector: 'app-header',
   standalone: true,
-  imports: [],
+  imports: [CommonModule, NotificationPanelComponent],
   templateUrl: './header.component.html',
   styles: [`
     .header {
@@ -136,15 +140,43 @@ import { WebsocketService } from '../../services/websocket.service';
       min-width: 18px;
       text-align: center;
     }
+
+    .version-badge {
+      background: var(--primary-color);
+      color: white;
+      font-size: 0.75rem;
+      font-weight: 500;
+      padding: 2px 8px;
+      border-radius: 9999px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+
+      .version-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: white;
+        animation: pulse 2s infinite;
+      }
+    }
   `]
 })
 export class HeaderComponent implements OnInit, OnDestroy {
   isSystemActive = true;
-  unreadAlerts = 3;
+  unreadAlerts = 0;
   isWebSocketConnected = false;
+  showNotificationPanel = false;
+  currentVersion: string | null = null;
   private subscription?: Subscription;
+  private notificationSubscription?: Subscription;
+  private versionSubscription?: Subscription;
 
-  constructor(private websocketService: WebsocketService) {}
+  constructor(
+    private websocketService: WebsocketService,
+    private notificationService: NotificationService,
+    private versionService: VersionService
+  ) {}
 
   ngOnInit(): void {
     // Monitor WebSocket connection status
@@ -154,11 +186,39 @@ export class HeaderComponent implements OnInit, OnDestroy {
         this.isSystemActive = connected;
       }
     );
+
+    // Monitor unread notification count
+    this.notificationSubscription = this.notificationService.unreadCount$.subscribe(
+      count => {
+        this.unreadAlerts = count;
+      }
+    );
+
+    // Get current app version
+    this.versionSubscription = this.versionService.getVersion().subscribe(
+      version => {
+        this.currentVersion = version;
+      }
+    );
   }
 
   ngOnDestroy(): void {
     if (this.subscription) {
       this.subscription.unsubscribe();
     }
+    if (this.notificationSubscription) {
+      this.notificationSubscription.unsubscribe();
+    }
+    if (this.versionSubscription) {
+      this.versionSubscription.unsubscribe();
+    }
+  }
+
+  toggleNotificationPanel(): void {
+    this.showNotificationPanel = !this.showNotificationPanel;
+  }
+
+  closeNotificationPanel(): void {
+    this.showNotificationPanel = false;
   }
 }

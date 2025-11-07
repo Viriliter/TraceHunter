@@ -1064,6 +1064,10 @@ class DetectionEngine(BaseTask):
                 await self._handle_registry_event(process_node, activity, details, event)
             elif provider == ProcessMonitor.task_name:
                 await self._handle_process_event(process_node, activity, details, event)
+            elif provider == "NetworkMonitor":
+                await self._handle_network_event(process_node, activity, details, event)
+            elif provider == "IOMonitor":
+                await self._handle_io_event(process_node, activity, details, event)
             else:
                 LogManager.get().trace(
                     f"Unhandled provider: {provider} (activity: {activity})",
@@ -1094,8 +1098,20 @@ class DetectionEngine(BaseTask):
             # Track file extension
             file_path = details.get("file_path", "")
             if file_path and '.' in file_path:
-                ext = file_path.rsplit('.', 1)[-1]
+                ext = file_path.rsplit('.', 1)[-1].lower()
                 process_node.file_extensions_modified.add(ext)
+
+                # Check for ransomware extensions
+                ransomware_extensions = [
+                    'encrypted', 'locked', 'crypto', 'crypt', 'enc',
+                    'locky', 'cerber', 'zepto', 'wannacry', 'ryuk'
+                ]
+                if ext in ransomware_extensions:
+                    process_node.suspicion_score += 15.0
+                    LogManager.get().warning(
+                        f"Ransomware extension detected: {file_path} by {process_node.name} (PID: {process_node.pid})",
+                        source=self.task_name
+                    )
 
         elif activity == FilesystemMonitor.ActivityTypes.FILE_DELETION:
             process_node.files_deleted += 1
@@ -1118,25 +1134,125 @@ class DetectionEngine(BaseTask):
 
         elif activity == "ShadowCopyDeleted":
             process_node.has_shadow_copy_deletion = True
+            process_node.suspicion_score += 25.0
+            LogManager.get().warning(
+                f"Shadow copy deletion detected by {process_node.name} (PID: {process_node.pid})",
+                source=self.task_name
+            )
 
         elif activity == "RansomNoteCreated":
             process_node.has_ransom_note_created = True
+            process_node.suspicion_score += 30.0
+            LogManager.get().warning(
+                f"Ransom note creation detected by {process_node.name} (PID: {process_node.pid})",
+                source=self.task_name
+            )
 
-        # Check for high entropy files
+        # Check for high entropy files and add immediate suspicion score
         entropy = details.get("entropy", -1)
         if isinstance(entropy, (int, float)) and entropy > self.thresholds['high_entropy_threshold']:
             process_node.high_entropy_files += 1
+            # Add suspicion score for each high-entropy file
+            process_node.suspicion_score += 2.5
+
+            # Extra score if we're seeing a pattern (multiple high-entropy files)
+            if process_node.high_entropy_files >= 3:
+                process_node.suspicion_score += 5.0
+
+            if process_node.high_entropy_files >= 5:
+                LogManager.get().warning(
+                    f"Multiple high-entropy files detected: {process_node.high_entropy_files} files by {process_node.name} (PID: {process_node.pid})",
+                    source=self.task_name
+                )
 
     async def _handle_registry_event(self, process_node: ProcessNode, activity: str, details: dict, event: Event) -> None:
         """Handle registry monitoring events"""
         process_node.registry_operations.append(event)
 
+        # Check for registry persistence mechanisms
+        target_object = details.get("target_object", "")
+
+        # Check for Run key modifications (persistence mechanism)
+        persistence_keys = [
+            r"CurrentVersion\Run",
+            r"CurrentVersion\RunOnce",
+            r"CurrentVersion\RunServices",
+            r"CurrentVersion\RunServicesOnce"
+        ]
+
+        if any(key in target_object for key in persistence_keys):
+            process_node.suspicion_score += 20.0
+            LogManager.get().warning(
+                f"Registry persistence detected: {process_node.name} (PID: {process_node.pid}) modified {target_object}",
+                source=self.task_name
+            )
+
         # Check for wallpaper change
-        if activity == "RegistryWrite":
-            registry_path = details.get("RegistryPath", "")
-            if "Desktop\\Wallpaper" in registry_path:
-                # Wallpaper change detected - mark for rule matching
-                process_node.suspicion_score += 10
+        if "Desktop\\Wallpaper" in target_object or "Control Panel\\Desktop" in target_object:
+            process_node.suspicion_score += 15.0
+            LogManager.get().warning(
+                f"Wallpaper registry modification detected by {process_node.name} (PID: {process_node.pid})",
+                source=self.task_name
+            )
+
+        # Check for Windows Defender disabling
+        defender_keys = [
+            r"Windows Defender\Real-Time Protection",
+            r"Windows Defender\DisableAntiSpyware",
+            r"Windows Defender\DisableAntiVirus"
+        ]
+
+        if any(key in target_object for key in defender_keys):
+            process_node.suspicion_score += 30.0
+            LogManager.get().warning(
+                f"Windows Defender tampering detected by {process_node.name} (PID: {process_node.pid})",
+                source=self.task_name
+            )
+
+    async def _handle_network_event(self, process_node: ProcessNode, activity: str, details: dict, event: Event) -> None:
+        """Handle network monitoring events"""
+        process_node.network_operations.append(event)
+
+        if activity == "NetworkConnection":
+            # Track new external IPs contacted
+            destination_ip = details.get("destination_ip")
+            destination_port = details.get("destination_port")
+
+            if destination_ip:
+                process_node.external_ips_contacted.add(destination_ip)
+
+                # Check for suspicious IPs (non-standard ports or suspicious IP ranges)
+                suspicious_ports = [4444, 8080, 9999, 6667, 1337]
+                if destination_port in suspicious_ports:
+                    process_node.suspicion_score += 15.0
+                    LogManager.get().warning(
+                        f"Suspicious network connection: {process_node.name} (PID: {process_node.pid}) -> {destination_ip}:{destination_port}",
+                        source=self.task_name
+                    )
+
+        elif activity == "DataSent":
+            # Track data exfiltration volume
+            bytes_sent = details.get("bytes_sent", 0)
+            process_node.network_uploads_bytes += bytes_sent
+
+            # Check for large data uploads (potential exfiltration)
+            if bytes_sent > 10_000_000:  # 10 MB
+                process_node.suspicion_score += 10.0
+                LogManager.get().warning(
+                    f"Large data upload detected: {process_node.name} (PID: {process_node.pid}) sent {bytes_sent} bytes",
+                    source=self.task_name
+                )
+
+    async def _handle_io_event(self, process_node: ProcessNode, activity: str, details: dict, event: Event) -> None:
+        """Handle I/O monitoring events (file and registry)"""
+        # For now, treat I/O events as file events (can be refined later)
+        if activity.startswith("IO"):
+            # Extract operation type
+            operation = details.get("operation", "")
+            if operation == "Write":
+                process_node.total_bytes_written += details.get("bytes_transferred", 0)
+        else:
+            await self._handle_filesystem_event(process_node, activity, details, event)
 
     async def _handle_process_event(self, process_node: ProcessNode, activity: str, details: dict, event: Event) -> None:
         """Handle process monitoring events"""
@@ -1304,12 +1420,12 @@ class DetectionEngine(BaseTask):
 
         # Factor 1: Location analysis (weighted)
         location_score = 0.0
-        is_temp = 'temp' in module_path or 'tmp' in module_path
-        is_appdata = 'appdata' in module_path
-        is_downloads = 'downloads' in module_path
-        is_recycle = 'recycle' in module_path or '$recycle.bin' in module_path
-        is_system_dir = module_path.startswith('c:\\windows\\system32') or module_path.startswith('c:\\windows\\syswow64')
-        is_program_files = 'program files' in module_path
+        is_temp = 'temp' in module_path.lower() or 'tmp' in module_path.lower()
+        is_appdata = 'appdata' in module_path.lower()
+        is_downloads = 'downloads' in module_path.lower()
+        is_recycle = 'recycle' in module_path.lower() or '$recycle.bin' in module_path.lower()
+        is_system_dir = module_path.lower().startswith('c:\\windows\\system32') or module_path.lower().startswith('c:\\windows\\syswow64')
+        is_program_files = 'program files' in module_path.lower()
 
         if is_temp:
             location_score += 8.0
@@ -1364,15 +1480,15 @@ class DetectionEngine(BaseTask):
         ]
 
         for suspicious_keyword in suspicious_names:
-            if suspicious_keyword in module_name:
+            if suspicious_keyword in module_name.lower():
                 name_score += 6.0
                 reasons.append(f"suspicious name pattern: '{suspicious_keyword}'")
                 break
 
         # Check for random-looking names (heuristic)
-        if len(module_name) > 8 and not any(c in module_name for c in ['.dll', '.exe']):
+        if len(module_name) > 8 and not any(c in module_name.lower() for c in ['.dll', '.exe']):
             # Count vowels vs consonants ratio as basic randomness check
-            vowels = sum(1 for c in module_name if c in 'aeiou')
+            vowels = sum(1 for c in module_name.lower() if c in 'aeiou')
             if vowels < len(module_name) * 0.15:  # Very few vowels = possibly random
                 name_score += 3.0
                 reasons.append("random-looking module name")
@@ -1440,8 +1556,8 @@ class DetectionEngine(BaseTask):
         }
 
         # Check if this module is a commonly abused crypto library
-        if module_name in malware_common_crypto_dlls:
-            crypto_lib_name = malware_common_crypto_dlls[module_name]
+        if module_name.lower() in malware_common_crypto_dlls:
+            crypto_lib_name = malware_common_crypto_dlls[module_name.lower()]
 
             # Higher score if unsigned from non-standard location
             if not is_signed and not is_system_dir and not is_program_files:
@@ -1469,7 +1585,6 @@ class DetectionEngine(BaseTask):
                 reasons.append(f"multiple crypto libraries loaded (stacking detected)")
 
         # Check for embedded/statically linked crypto indicators
-        # Ransomware sometimes bundles crypto libraries with obfuscated names
         crypto_related_patterns = [
             'aes', 'rsa', 'chacha', 'salsa', 'serpent', 'twofish',
             'blowfish', 'rc4', 'rc6', 'des', '3des', 'sha256', 'sha512',
@@ -1477,7 +1592,7 @@ class DetectionEngine(BaseTask):
         ]
 
         for pattern in crypto_related_patterns:
-            if pattern in module_name and not is_signed:
+            if pattern in module_name.lower() and not is_signed:
                 if not is_system_dir and not is_program_files:
                     crypto_score += 4.0
                     reasons.append(f"unsigned module with crypto pattern: '{pattern}'")
@@ -1838,25 +1953,37 @@ class DetectionEngine(BaseTask):
             else:
                 await self._generate_alert(process_node, effective_score, categories_hit)
 
-    def _compute_innocence_multiplier(self, process_node: ProcessNode, min_multiplier: float = 0.1) -> float:
+    def _compute_innocence_multiplier(self, process_node: ProcessNode, min_multiplier: float = 0.5) -> float:
         """
         Compute an innocence multiplier based on ancestor suspicion scores.
         Implements: "Every child process is as innocent as its parent"
+
+        Logic: If parents are MALICIOUS (high score), children inherit suspicion (multiplier increases).
+               If parents are INNOCENT (low score), children get benefit of doubt (multiplier decreases).
         """
         ancestors = self.process_tree.get_ancestors(process_node.pid)
         if not ancestors:
             return 1.0
 
-        total_innocence = 0.0
+        # Calculate average parent maliciousness
+        total_maliciousness = 0.0
         for ancestor in ancestors:
             anc_score = max(0.0, min(ancestor.suspicion_score, 100.0))
-            innocence = (100.0 - anc_score) / 100.0
-            total_innocence += innocence
+            maliciousness = anc_score / 100.0  # 0.0 = innocent, 1.0 = malicious
+            total_maliciousness += maliciousness
 
-        avg_innocence = total_innocence / len(ancestors)
-        multiplier = 1.0 - (avg_innocence * 0.9)
+        avg_maliciousness = total_maliciousness / len(ancestors)
 
-        return max(min_multiplier, min(multiplier, 1.0))
+        # If parents are malicious, increase multiplier (up to 1.3x)
+        # If parents are innocent, decrease multiplier (down to 0.5x)
+        if avg_maliciousness > 0.5:
+            # Malicious parents: boost child score
+            multiplier = 1.0 + (avg_maliciousness - 0.5) * 0.6  # Range: 1.0 to 1.3
+        else:
+            # Innocent parents: reduce child score
+            multiplier = 0.5 + avg_maliciousness  # Range: 0.5 to 1.0
+
+        return max(min_multiplier, min(multiplier, 1.3))
 
     def _update_threat_level_by_score(self, process_node: ProcessNode, effective_score: float) -> None:
         """
@@ -1871,29 +1998,26 @@ class DetectionEngine(BaseTask):
 
         Note: Scores above 100 are treated as Critical (100+)
         """
+
+        # Capture old threat level before updating
         old_level = process_node.threat_level
 
         if effective_score >= 90:
             process_node.threat_level = "Critical"
-            severity_label = "Critical - Ransomware Activity"
         elif effective_score >= 70:
             process_node.threat_level = "High"
-            severity_label = "High - Malicious Behavior"
         elif effective_score >= 50:
             process_node.threat_level = "Medium"
-            severity_label = "Medium - Suspicious Activity"
         elif effective_score >= 30:
             process_node.threat_level = "Low-Medium"
-            severity_label = "Low-Medium - Minor Indicators"
         else:
             process_node.threat_level = "Low"
-            severity_label = "Low - Normal Behavior"
 
         # Log threat level changes for important transitions
         if old_level != process_node.threat_level and process_node.threat_level in ["Critical", "High", "Medium"]:
             LogManager.get().warning(
                 f"Threat level changed for {process_node.name} (PID: {process_node.pid}): "
-                f"{old_level} -> {process_node.threat_level} [{severity_label}] "
+                f"{old_level} -> {process_node.threat_level} "
                 f"(Effective Score: {effective_score:.1f}, Raw Score: {process_node.suspicion_score:.1f})",
                 source=self.task_name
             )

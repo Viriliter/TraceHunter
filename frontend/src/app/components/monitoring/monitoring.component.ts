@@ -1,14 +1,29 @@
 import { Component, OnInit, OnDestroy, ChangeDetectorRef, NgZone } from '@angular/core';
-import { TitleCasePipe } from '@angular/common';
+import { TitleCasePipe, CommonModule } from '@angular/common';
 import { MonitoringService } from '../../services/monitoring.service';
 import { WebsocketService } from '../../services/websocket.service';
 import { MonitorStatus, SystemPerformance } from '../../models/alert.model';
 import { Subscription } from 'rxjs';
 
+interface ProcessInfo {
+  pid: number;
+  name: string;
+  path: string;
+  parent_pid: number;
+  event_count: number;
+  threat_level: string;
+  cpu_percent: number;
+  memory_mb: number;
+  status: string;
+  num_threads: number;
+  creation_time: string;
+  children_count: number;
+}
+
 @Component({
   selector: 'app-monitoring',
   standalone: true,
-  imports: [TitleCasePipe],
+  imports: [TitleCasePipe, CommonModule],
   templateUrl: './monitoring.component.html',
   styleUrls: ['./monitoring.component.scss']
 })
@@ -16,6 +31,10 @@ export class MonitoringComponent implements OnInit, OnDestroy {
   monitors: MonitorStatus[] = [];
   performance?: SystemPerformance;
   isSystemActive = false;
+  topProcesses: ProcessInfo[] = [];
+  selectedMonitor: MonitorStatus | null = null;
+  showProcessDetails = false;
+  loadingProcesses = false;
   private subscriptions: Subscription[] = [];
 
   constructor(
@@ -181,5 +200,88 @@ export class MonitoringComponent implements OnInit, OnDestroy {
 
   isMonitorRunning(monitor: MonitorStatus): boolean {
     return monitor.status === 'active' || monitor.status === 'stale';
+  }
+
+  viewMonitorDetails(monitor: MonitorStatus): void {
+    this.selectedMonitor = monitor;
+    this.showProcessDetails = true;
+
+    // Fetch top active processes when opening process monitor details
+    if (monitor.name === 'ProcessMonitor') {
+      this.loadTopActiveProcesses();
+    }
+  }
+
+  viewPerformanceDetails(resourceType: string): void {
+    // Create a pseudo monitor for performance details
+    this.selectedMonitor = {
+      name: `${resourceType} Performance`,
+      status: 'active',
+      last_update: new Date().toISOString(),
+      events_processed: 0
+    };
+    this.showProcessDetails = true;
+    this.loadTopActiveProcesses();
+  }
+
+  closeProcessDetails(): void {
+    this.showProcessDetails = false;
+    this.selectedMonitor = null;
+    this.topProcesses = [];
+  }
+
+  loadTopActiveProcesses(): void {
+    this.loadingProcesses = true;
+    this.monitoringService.getTopActiveProcesses().subscribe({
+      next: (response) => {
+        if (response.success) {
+          this.topProcesses = response.processes;
+        }
+        this.loadingProcesses = false;
+        this.cdr.detectChanges();
+      },
+      error: (error) => {
+        console.error('Error loading top active processes:', error);
+        this.loadingProcesses = false;
+        this.cdr.detectChanges();
+      }
+    });
+  }
+
+  getThreatLevelColor(level: string): string {
+    switch (level.toLowerCase()) {
+      case 'critical': return '#ef4444';
+      case 'high': return '#f59e0b';
+      case 'medium': return '#fbbf24';
+      case 'low': return '#10b981';
+      default: return '#6b7280';
+    }
+  }
+
+  getStatusColor(status: string): string {
+    switch (status.toLowerCase()) {
+      case 'running': return '#10b981';
+      case 'sleeping': return '#3b82f6';
+      case 'stopped': return '#ef4444';
+      case 'zombie': return '#8b5cf6';
+      default: return '#6b7280';
+    }
+  }
+
+  formatMemory(mb: number): string {
+    if (mb >= 1024) {
+      return (mb / 1024).toFixed(2) + ' GB';
+    }
+    return mb.toFixed(2) + ' MB';
+  }
+
+  formatDateTime(dateString: string): string {
+    if (!dateString) return 'Unknown';
+    try {
+      const date = new Date(dateString);
+      return date.toLocaleString();
+    } catch {
+      return 'Unknown';
+    }
   }
 }

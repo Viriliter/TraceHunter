@@ -1,10 +1,13 @@
-import { Component } from '@angular/core';
+import { Component, OnInit, OnDestroy } from '@angular/core';
 import { RouterModule } from '@angular/router';
+import { CommonModule } from '@angular/common';
+import { Subscription } from 'rxjs';
+import { WebsocketService } from '../../services/websocket.service';
 
 @Component({
   selector: 'app-sidebar',
   standalone: true,
-  imports: [RouterModule],
+  imports: [RouterModule, CommonModule],
   templateUrl: './sidebar.component.html',
   styles: [`
     .sidebar {
@@ -50,9 +53,10 @@ import { RouterModule } from '@angular/router';
       transition: all 0.3s ease;
       border-left: 3px solid transparent;
       text-decoration: none;
+      cursor: pointer;
     }
 
-    .nav-item:hover {
+    .nav-item:hover:not(.disabled) {
       background: rgba(255, 255, 255, 0.05);
       color: var(--text-primary);
     }
@@ -65,6 +69,12 @@ import { RouterModule } from '@angular/router';
 
     .nav-item.active .nav-icon {
       color: var(--primary-color);
+    }
+
+    .nav-item.disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+      pointer-events: none;
     }
 
     .nav-icon {
@@ -104,4 +114,24 @@ import { RouterModule } from '@angular/router';
     }
   `]
 })
-export class SidebarComponent {}
+export class SidebarComponent implements OnInit, OnDestroy {
+  isSystemActive = false;
+  private subscription?: Subscription;
+
+  constructor(private websocketService: WebsocketService) {}
+
+  ngOnInit(): void {
+    // Monitor WebSocket connection status to determine if system is active
+    this.subscription = this.websocketService.connectionStatus.subscribe(
+      connected => {
+        this.isSystemActive = connected;
+      }
+    );
+  }
+
+  ngOnDestroy(): void {
+    if (this.subscription) {
+      this.subscription.unsubscribe();
+    }
+  }
+}

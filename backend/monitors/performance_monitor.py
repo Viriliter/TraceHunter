@@ -104,37 +104,44 @@ class PerformanceMonitor(BaseMonitor):
         net_recv_speed = 0
 
         if self._last_net_io:
-            # Calculate network speed in MB/s
+            # Calculate network speed in Mbps (Megabits per second)
             sent_diff = net_io.bytes_sent - self._last_net_io.bytes_sent
             recv_diff = net_io.bytes_recv - self._last_net_io.bytes_recv
-            # Use COLLECTION_INTERVAL for accurate speed calculation
-            net_sent_speed = (sent_diff / self.COLLECTION_INTERVAL) / (1024 * 1024)  # MB/s
-            net_recv_speed = (recv_diff / self.COLLECTION_INTERVAL) / (1024 * 1024)  # MB/s
+            # Convert to Mbps: bytes -> bits (x8) -> Megabits (/1000000)
+            net_sent_speed = (sent_diff * 8) / (self.COLLECTION_INTERVAL * 1000000)  # Mbps
+            net_recv_speed = (recv_diff * 8) / (self.COLLECTION_INTERVAL * 1000000)  # Mbps
 
         self._last_net_io = net_io
 
-        # Build performance data dictionary
+        # Estimate network bandwidth (simplified - could be improved with actual adapter info)
+        # Use a reasonable default bandwidth estimation based on typical connections
+        bandwidth_mbps = 1000  # Assume 1 Gbps connection as default
+
+        # Build performance data dictionary matching frontend interface
         performance_data = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "cpu": {
                 "usage": round(cpu_percent, 1),
-                "logical_cores": cpu_count,
+                "cores": cpu_count,
                 "physical_cores": cpu_count_physical
             },
             "memory": {
-                "used_gb": round(memory_used_gb, 2),
-                "total_gb": round(memory_total_gb, 2),
+                "used": round(memory_used_gb, 2),
+                "total": round(memory_total_gb, 2),
                 "percentage": round(memory.percent, 1),
-                "available_gb": round(memory.available / (1024 ** 3), 2)
+                "available": round(memory.available / (1024 ** 3), 2)
             },
             "disk": {
-                "usage_percent": round(disk_usage, 1),
-                "read_speed_mbps": round(disk_read_speed, 2),
-                "write_speed_mbps": round(disk_write_speed, 2)
+                "read": round(disk_read_speed, 2),  # MB/s
+                "write": round(disk_write_speed, 2),  # MB/s
+                "usage": round(disk_usage, 1)
             },
             "network": {
-                "sent_speed_mbps": round(net_sent_speed, 2),
-                "recv_speed_mbps": round(net_recv_speed, 2)
+                "sent": round(net_sent_speed, 2),  # Mbps
+                "received": round(net_recv_speed, 2),  # Mbps
+                "bandwidth": bandwidth_mbps,  # Mbps
+                "total_sent_gb": round(net_io.bytes_sent / (1024 ** 3), 2),
+                "total_received_gb": round(net_io.bytes_recv / (1024 ** 3), 2)
             }
         }
 
