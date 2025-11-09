@@ -254,30 +254,94 @@ def create_app():
         static_url_path='/static',
     )
 
-    # Enable CORS
-    CORS(app)
+    # --- Security hardening: CORS and headers ---
+    # Allow only the Angular dev server origins instead of wildcard
+    allowed_origins = [
+        "http://localhost:4200",
+        "http://127.0.0.1:4200",
+        "http://localhost:4100",  # self-origin if served directly
+        "http://127.0.0.1:4100",
+    ]
 
-    # Initialize SocketIO with optimized settings
-    # Use 'eventlet' or 'gevent' for better WebSocket performance
-    # If neither is installed, 'threading' is used as fallback
+    CORS(
+        app,
+        resources={r"/api/*": {"origins": allowed_origins}},
+        methods=["GET", "POST", "PUT", "DELETE"],
+        supports_credentials=False,
+        allow_headers=["Content-Type", "X-Requested-With", "Authorization"],
+        expose_headers=["Content-Security-Policy"]
+    )
+
+    # Add security headers to all responses
+    @app.after_request
+    def add_security_headers(response):
+        csp = (
+            "default-src 'self'; "
+            "script-src 'self'; "
+            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "img-src 'self' data: blob:; "
+            "font-src 'self' data: https://fonts.gstatic.com; "
+            "connect-src 'self' http://localhost:4100 ws://localhost:4100 http://127.0.0.1:4100 ws://127.0.0.1:4100; "
+            "frame-ancestors 'none'; "
+            "base-uri 'self'; "
+            "form-action 'self'"
+        )
+        response.headers.setdefault('Content-Security-Policy', csp)
+        response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+        response.headers.setdefault('X-Frame-Options', 'DENY')
+        response.headers.setdefault('Referrer-Policy', 'no-referrer')
+        response.headers.setdefault('Permissions-Policy', 'geolocation=(), microphone=(), camera=()')
+        return response
+
+    # Require AJAX header and JSON for state-changing API calls
+    @app.before_request
+    def csrf_like_protection():
+        from flask import request, abort
+        if request.path.startswith('/api/') and request.method in ('POST', 'PUT', 'DELETE', 'PATCH'):
+            # Enforce content type and custom header to mitigate CSRF
+            xr = request.headers.get('X-Requested-With', '')
+            if xr.lower() != 'xmlhttprequest':
+                abort(403, description='Forbidden: missing X-Requested-With header')
+            # Enforce JSON payload for mutating operations
+            if request.method in ('POST', 'PUT', 'PATCH') and not request.is_json:
+                abort(415, description='Unsupported Media Type: JSON required')
+
+    # Initialize SocketIO with optimized settings and restricted CORS origins
     try:
         import eventlet
-        SOCKETIO = SocketIO(app, cors_allowed_origins="*", async_mode='eventlet',
-                          logger=False, engineio_logger=False)
+        SOCKETIO = SocketIO(
+            app,
+            cors_allowed_origins=allowed_origins,
+            async_mode='eventlet',
+            logger=False,
+            engineio_logger=False
+        )
         LogManager.get().debug("SocketIO initialized with eventlet async mode", source="INIT")
     except ImportError:
         try:
             import gevent
-            SOCKETIO = SocketIO(app, cors_allowed_origins="*", async_mode='gevent',
-                              logger=False, engineio_logger=False)
+            SOCKETIO = SocketIO(
+                app,
+                cors_allowed_origins=allowed_origins,
+                async_mode='gevent',
+                logger=False,
+                engineio_logger=False
+            )
             LogManager.get().debug("SocketIO initialized with gevent async mode", source="INIT")
         except ImportError:
-            # Fallback to threading mode with error suppression
-            SOCKETIO = SocketIO(app, cors_allowed_origins="*", async_mode='threading',
-                              logger=False, engineio_logger=False,
-                              ping_timeout=60, ping_interval=25)
-            LogManager.get().warning("SocketIO using threading mode (eventlet/gevent not installed). "
-                                   "Install eventlet for better WebSocket performance.", source="INIT")
+            SOCKETIO = SocketIO(
+                app,
+                cors_allowed_origins=allowed_origins,
+                async_mode='threading',
+                logger=False,
+                engineio_logger=False,
+                ping_timeout=60,
+                ping_interval=25
+            )
+            LogManager.get().warning(
+                "SocketIO using threading mode (eventlet/gevent not installed). Install eventlet for better WebSocket performance.",
+                source="INIT"
+            )
 
     # Import routes
     register_routes(app, BROKER, SOCKETIO)

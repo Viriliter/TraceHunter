@@ -57,6 +57,7 @@ class SystemIndexer:
 
         # Callbacks for progress updates
         self._progress_callbacks: List[Callable[[float, str], None]] = []
+        self._stop_requested = False  # flag to support stop()
 
     @classmethod
     def get(cls) -> 'SystemIndexer':
@@ -396,6 +397,19 @@ class SystemIndexer:
             )
             return False
 
+    def run(self) -> bool:
+        """Backward-compatible wrapper used by routes.py to start indexing."""
+        return self.perform_indexing()
+
+    def stop(self) -> bool:
+        """Request cooperative stop of ongoing indexing. Returns True if a stop signal was set."""
+        with self._lock:
+            if not self._is_indexing:
+                return False
+            self._stop_requested = True
+        LogManager.get().info("SystemIndexer stop requested", source="SystemIndexer")
+        return True
+
     def perform_indexing(self) -> bool:
         """
         Perform full system indexing.
@@ -408,11 +422,10 @@ class SystemIndexer:
                     source="SystemIndexer"
                 )
                 return False
-
             self._is_indexing = True
             self._indexing_complete = False
             self._index_progress = 0.0
-
+            self._stop_requested = False  # reset stop flag
         try:
             LogManager.get().info(
                 "Starting system indexing...",
@@ -428,26 +441,31 @@ class SystemIndexer:
             }
 
             # Step 1: Index system information (5%)
+            if self._stop_requested: return self._abort_indexing()
             self._notify_progress(5.0, "Collecting system information")
             self._index_system_info()
 
             # Step 2: Index running processes (25%)
+            if self._stop_requested: return self._abort_indexing()
             self._notify_progress(25.0, "Indexing running processes")
             self._index_processes()
 
             # Step 3: Index system folders (50%)
+            if self._stop_requested: return self._abort_indexing()
             self._notify_progress(50.0, "Indexing system folders")
             self._index_folders()
 
             # Step 4: Index executables (80%)
+            if self._stop_requested: return self._abort_indexing()
             self._notify_progress(80.0, "Indexing system executables")
             self._index_executables()
 
             # Step 5: Save index (95%)
+            if self._stop_requested: return self._abort_indexing()
             self._notify_progress(95.0, "Saving index to disk")
             self.save_index()
 
-            # Complete (100%)
+            if self._stop_requested: return self._abort_indexing()
             self._notify_progress(100.0, "Indexing complete")
 
             with self._lock:
@@ -472,6 +490,21 @@ class SystemIndexer:
                 self._indexing_complete = False
 
             return False
+
+    def _abort_indexing(self) -> bool:
+        """Internal helper to finalize a cooperative stop request."""
+        with self._lock:
+            self._is_indexing = False
+            self._indexing_complete = False
+        self._notify_progress(self._index_progress, "Indexing aborted")
+        self._send_notification(
+            severity="Warning",
+            title="Indexing Aborted",
+            message="System indexing was aborted by user request.",
+            data={"progress": self._index_progress}
+        )
+        LogManager.get().warning("System indexing aborted", source="SystemIndexer")
+        return False
 
     def _index_system_info(self):
         """Index basic system information"""
@@ -527,11 +560,13 @@ class SystemIndexer:
             total_paths = len(self.SYSTEM_PATHS)
 
             for idx, path in enumerate(self.SYSTEM_PATHS):
+                if self._stop_requested:
+                    break
                 if not os.path.exists(path):
                     continue
 
                 # Update progress within this step
-                sub_progress = 50.0 + (30.0 * (idx / total_paths))
+                sub_progress = 50.0 + (30.0 * (idx / max(total_paths,1)))
                 self._notify_progress(sub_progress, f"Indexing folder: {path}")
 
                 folders[path] = self._scan_directory(path, max_depth=2)
@@ -580,6 +615,8 @@ class SystemIndexer:
             total_signed = 0
 
             for base_path in self.SYSTEM_PATHS:
+                if self._stop_requested:
+                    break
                 if not os.path.exists(base_path):
                     continue
 
@@ -587,6 +624,8 @@ class SystemIndexer:
 
                 # Scan for .exe files (limited depth to avoid taking too long)
                 for root, dirs, files in os.walk(base_path):
+                    if self._stop_requested:
+                        break
                     # Limit depth
                     depth = root[len(base_path):].count(os.sep)
                     if depth > 2:
@@ -594,6 +633,8 @@ class SystemIndexer:
                         continue
 
                     for file in files:
+                        if self._stop_requested:
+                            break
                         if file.lower().endswith('.exe'):
                             full_path = None  # Initialize to avoid reference error
                             try:

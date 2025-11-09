@@ -13,3 +13,4 @@ pywintrace~=0.2.0
 asyncio~=4.0.0
 Flask-SocketIO~=5.5.1
 setuptools~=80.9.0
+pytest~=8.3.4

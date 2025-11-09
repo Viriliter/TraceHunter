@@ -4,11 +4,14 @@ from enum import Enum
 import time
 import functools
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Optional, Any, List, Tuple
 import psutil
 import subprocess
 import re
 import hashlib
+import os
+import yaml
+from datetime import datetime
 
 import pywintrace
 from etw import evntrace as et
@@ -61,15 +64,36 @@ def ENSURE_ADMIN_PRIVILEGES() -> None:
     else:
         THROW_EXCEPTION(PrivilegeElevationError("Process is not running with admin privileges"))
 
+# Allowed pattern for external tool arguments (defense-in-depth)
+_SAFE_ARG_PATTERN = re.compile(r'^[A-Za-z0-9_.\-]{1,128}$')
+
+def _sanitize_arg(value: str, field_name: str) -> str:
+    """Ensure argument contains only a safe subset of characters to mitigate injection via tool arguments."""
+    if not _SAFE_ARG_PATTERN.match(value):
+        raise ValueError(f"Unsafe characters in {field_name}: '{value}'")
+    return value
+
+def _safe_subprocess_run(args: list[str], *, timeout: int | float = 10, text: bool = True, capture_output: bool = True) -> subprocess.CompletedProcess:
+    """Centralized wrapper for subprocess.run enforcing shell=False, arg validation for first variable args."""
+    if not isinstance(args, list) or len(args) == 0:
+        raise ValueError("args must be a non-empty list")
+    # Validate only dynamic parts (skip first program name)
+    for a in args[1:]:
+        # Allow file paths separately (contain backslashes / colons) – skip strict check for those
+        if re.search(r'[\\/:]', a):
+            continue
+        _sanitize_arg(a, 'argument')
+    return subprocess.run(args, shell=False, timeout=timeout, text=text, capture_output=capture_output)
+
 def resolve_provider(provider_name: str) -> pywintrace.GUID:
     # Remove any suffix after '/' in provider name (e.g., "Microsoft-Windows-Sysmon/Operational")
     if provider_name.__contains__('/'):
         provider_name = provider_name.split('/')[0]
-
-    result = subprocess.run(
-        ["logman", "query", "providers", provider_name],
-        capture_output=True, text=True
-    )
+    # Sanitize provider name
+    provider_name = _sanitize_arg(provider_name, 'provider_name')
+    result = _safe_subprocess_run([
+        "logman", "query", "providers", provider_name
+    ])
     match = re.search(r"\{[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}}", result.stdout, re.IGNORECASE)
     return pywintrace.GUID(f"{match.group(0).upper()}") if match else None
 
@@ -280,23 +304,7 @@ def calculate_file_hashes(file_path: str, algorithms: list = None) -> Dict[str, 
 
 
 def verify_file_signature(file_path: str) -> Dict[str, any]:
-    """
-    Verify digital signature of an executable file on Windows.
-
-    Args:
-        file_path: Full path to the executable
-
-    Returns:
-        Dictionary with signature information:
-        {
-            "is_signed": bool,
-            "is_valid": bool,
-            "signer": str or None,
-            "subject": str or None,
-            "issuer": str or None,
-            "error": str or None
-        }
-    """
+    """Verify digital signature of an executable file on Windows (hardened against injection)."""
     result = {
         "is_signed": False,
         "is_valid": False,
@@ -305,55 +313,43 @@ def verify_file_signature(file_path: str) -> Dict[str, any]:
         "issuer": None,
         "error": None
     }
-
     try:
-        # Use PowerShell to verify signature (most reliable on Windows)
-        ps_command = f'''
-        $sig = Get-AuthenticodeSignature -FilePath "{file_path}"
-        @{{
-            Status = $sig.Status.ToString()
-            SignerCertificate = if ($sig.SignerCertificate) {{
-                @{{
-                    Subject = $sig.SignerCertificate.Subject
-                    Issuer = $sig.SignerCertificate.Issuer
-                }}
-            }} else {{ $null }}
-        }} | ConvertTo-Json
-        '''
-
-        ps_result = subprocess.run(
-            ["powershell", "-Command", ps_command],
-            capture_output=True,
-            text=True,
-            timeout=5
-        )
-
+        if re.search(r'[\r\n\x00]', file_path):
+            result["error"] = "Invalid characters in file path"
+            return result
+        p = Path(file_path)
+        if not p.is_file():
+            result["error"] = "File does not exist or is not a regular file"
+            return result
+        escaped = file_path.replace("'", "''")
+        ps_script = "; ".join([
+            f"$sig = Get-AuthenticodeSignature -FilePath '{escaped}'",
+            "$obj = [ordered]@{ Status = $sig.Status.ToString(); SignerCertificate = if ($sig.SignerCertificate) { [ordered]@{ Subject = $sig.SignerCertificate.Subject; Issuer = $sig.SignerCertificate.Issuer } } else { $null } }",
+            "$obj | ConvertTo-Json -Compress"
+        ])
+        ps_result = _safe_subprocess_run([
+            "powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script
+        ], timeout=5)
         if ps_result.returncode == 0:
             import json
-            sig_info = json.loads(ps_result.stdout)
-
+            sig_info = json.loads(ps_result.stdout or '{}')
             status = sig_info.get("Status", "")
             result["is_signed"] = status != "NotSigned"
             result["is_valid"] = status == "Valid"
-
             if sig_info.get("SignerCertificate"):
                 cert = sig_info["SignerCertificate"]
                 result["subject"] = cert.get("Subject")
                 result["issuer"] = cert.get("Issuer")
-
-                # Extract signer name from subject (CN= field)
                 if result["subject"]:
                     match = re.search(r'CN=([^,]+)', result["subject"])
                     if match:
                         result["signer"] = match.group(1)
         else:
-            result["error"] = f"PowerShell error: {ps_result.stderr}"
-
+            result["error"] = f"PowerShell error: {ps_result.stderr.strip()}"
     except subprocess.TimeoutExpired:
         result["error"] = "Signature verification timed out"
     except Exception as e:
         result["error"] = str(e)
-
     return result
 
 
@@ -444,7 +440,6 @@ def copy_file_safe(source: Path, destination: Path, preserve_metadata: bool = Tr
             source="Utility"
         )
         return True
-
     except PermissionError as e:
         LogManager.get().error(
             f"Permission denied while copying {source} to {destination}: {e}",
@@ -457,3 +452,140 @@ def copy_file_safe(source: Path, destination: Path, preserve_metadata: bool = Tr
             source="Utility"
         )
         return False
+
+# --------------------------
+# ROUTE SIMPLIFICATION HELPERS
+# --------------------------
+
+def flatten_config_dict(data: Dict[str, Any], parent_key: str = "") -> List[Tuple[str, Any]]:
+    """Flatten nested configuration dict into dot-notation key/value pairs.
+
+    Example: {"tasks": {"FilesystemMonitor": {"enabled": True}}} ->
+             [("tasks.FilesystemMonitor.enabled", True)]
+    """
+    items: List[Tuple[str, Any]] = []
+    for k, v in data.items():
+        new_key = f"{parent_key}.{k}" if parent_key else k
+        if isinstance(v, dict):
+            items.extend(flatten_config_dict(v, new_key))
+        else:
+            items.append((new_key, v))
+    return items
+
+
+def apply_config_updates(config_mgr, data: Dict[str, Any], save: bool = True) -> bool:
+    """Apply flattened configuration updates to ConfigurationManager instance.
+    Performs a single save at end if save=True.
+    Returns True/False based on save success (or True if save disabled).
+    """
+    from backend.utils.logging import LogManager
+    try:
+        for key, value in flatten_config_dict(data):
+            config_mgr.set_value(key, value, save=False)
+        if save:
+            return config_mgr.save_configuration()
+        return True
+    except Exception as e:
+        LogManager.get().error(f"apply_config_updates failed: {e}", source="Utility")
+        return False
+
+
+def get_default_config_path() -> str:
+    """Return absolute path of default-config.yaml."""
+    return os.path.join(os.path.dirname(os.path.dirname(__file__)), 'default-config.yaml')
+
+
+def load_default_config() -> Optional[Dict[str, Any]]:
+    """Load default YAML configuration; returns dict or None on failure."""
+    from backend.utils.logging import LogManager
+    path = get_default_config_path()
+    try:
+        with open(path, 'r') as f:
+            return yaml.safe_load(f)
+    except FileNotFoundError:
+        LogManager.get().error(f"Default configuration file not found at {path}", source="Utility")
+    except yaml.YAMLError as e:
+        LogManager.get().error(f"Error parsing default configuration YAML: {e}", source="Utility")
+    except Exception as e:
+        LogManager.get().error(f"Error loading default configuration: {e}", source="Utility")
+    return None
+
+
+def reset_config_to_defaults(config_mgr) -> Tuple[bool, Optional[str]]:
+    """Reset configuration manager values to defaults. Returns (success, error_message)."""
+    defaults = load_default_config()
+    if defaults is None:
+        return False, "Failed to load default configuration file"
+    success = apply_config_updates(config_mgr, defaults, save=True)
+    if not success:
+        return False, "Failed to save configuration"
+    return True, None
+
+
+def compute_monitor_status(monitor_name: str, is_running: bool, is_enabled: bool, status_data: Dict[str, Any] | None) -> Dict[str, Any]:
+    """Derive monitor status dict with stale detection. Accepts None for status_data safely."""
+    from backend.utils.logging import LogManager
+    if not isinstance(status_data, dict):
+        status_data = {}
+    events_processed = status_data.get("events_processed", 0) if is_running else 0
+    last_update = status_data.get("last_update") if is_running else None
+
+    if is_running:
+        if last_update and isinstance(last_update, str):
+            try:
+                # Support 'Z' suffix
+                parsed = datetime.fromisoformat(last_update.replace('Z', '+00:00'))
+                if parsed.tzinfo:
+                    parsed = parsed.replace(tzinfo=None)
+                stale = (datetime.now() - parsed).total_seconds() > 30
+            except Exception as e:
+                LogManager.get().trace(f"compute_monitor_status parse error for {monitor_name}: {e}", source="Utility")
+                stale = False
+            actual_status = "stale" if stale else "active"
+        else:
+            # Running but no last update yet (just started) => active
+            actual_status = "active"
+    else:
+        actual_status = "enabled" if is_enabled else "disabled"
+
+    return {
+        "name": monitor_name,
+        "status": actual_status,
+        "running": is_running,
+        "enabled_in_config": is_enabled,
+        "events_processed": events_processed,
+        "last_update": last_update
+    }
+
+
+def build_all_monitor_status(session_manager, task_manager, config_mgr) -> Dict[str, Any]:
+    """Build status list and aggregate counts for all monitors (robust against None)."""
+    monitor_list: List[Dict[str, Any]] = []
+    for monitor_name in session_manager.get_available_monitor_names() or []:
+        running = task_manager.is_task_running(monitor_name)
+        enabled = config_mgr.is_task_enabled(monitor_name)
+        status_data = session_manager.get_monitor_status(monitor_name) if running else {}
+        if not running:
+            session_manager.clear_monitor_status(monitor_name)
+        monitor_list.append(compute_monitor_status(monitor_name, running, enabled, status_data))
+    return {
+        "monitors": monitor_list,
+        "total": len(monitor_list),
+        "active": sum(1 for m in monitor_list if m["running"]),
+        "enabled": sum(1 for m in monitor_list if m["enabled_in_config"]),
+        "timestamp": datetime.now().isoformat()
+    }
+
+
+def success_dict(**kwargs) -> Dict[str, Any]:
+    """Standard success response dictionary wrapper adding success=True."""
+    base = {"success": True}
+    base.update(kwargs)
+    return base
+
+
+def error_dict(error: str, **kwargs) -> Dict[str, Any]:
+    """Standard error response dictionary wrapper adding success=False and error message."""
+    base = {"success": False, "error": error}
+    base.update(kwargs)
+    return base

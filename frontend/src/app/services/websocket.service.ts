@@ -27,17 +27,27 @@ export class WebsocketService implements OnDestroy {
     this.initializeConnection();
   }
 
+  private resolveBackendOrigin(): string {
+    const loc = window.location;
+    // If running on Angular dev server (4200), backend default port assumed 4100; else reuse same port
+    const backendPort = (loc.port === '4200') ? '4100' : loc.port;
+    const protocol = loc.protocol === 'https:' ? 'https' : 'http';
+    return `${protocol}://${loc.hostname}${backendPort ? ':' + backendPort : ''}`;
+  }
+
   private initializeConnection(): void {
     console.log('🔌 Initializing WebSocket connection...');
-
-    // Connect to Flask-SocketIO backend
-    this.socket = io('http://localhost:4100', {
+    const origin = this.resolveBackendOrigin();
+    // Use relative path to leverage proxy in dev; specify withCredentials false to avoid sending cookies
+    this.socket = io(origin, {
+      path: '/socket.io',
       transports: ['websocket', 'polling'],
       reconnection: true,
       reconnectionDelay: 1000,
       reconnectionAttempts: 10,
       autoConnect: true,
-      timeout: 5000
+      timeout: 5000,
+      withCredentials: false
     });
 
     this.setupEventListeners();

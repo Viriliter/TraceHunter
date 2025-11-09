@@ -6,6 +6,8 @@
   <base href="/">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Real-time ransomware detection and monitoring system">
+  <!-- Development note: Runtime CSP header is set by Flask. This meta is fallback for static hosting. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' http://localhost:4100 ws://localhost:4100 http://127.0.0.1:4100 ws://127.0.0.1:4100; frame-ancestors 'none'; base-uri 'self'; form-action 'self'">
 
   <!-- Favicons -->
   <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
