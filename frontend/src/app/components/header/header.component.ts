@@ -1,5 +1,6 @@
 import { Component, OnInit, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { Router } from '@angular/router';
 import { Subscription } from 'rxjs';
 import { WebsocketService } from '../../services/websocket.service';
 import { NotificationService } from '../../services/notification.service';
@@ -32,12 +33,69 @@ import { VersionService } from '../../services/version.service';
       display: flex;
       align-items: center;
       gap: 1rem;
+      cursor: pointer;
+      padding: 0.5rem 1rem;
+      border-radius: 12px;
+      transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+      position: relative;
+      overflow: hidden;
+
+      &::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(135deg, rgba(37, 99, 235, 0.1), rgba(96, 165, 250, 0.1));
+        opacity: 0;
+        transition: opacity 0.3s ease;
+        border-radius: 12px;
+      }
+
+      &:hover {
+        transform: translateY(-2px);
+        background: rgba(37, 99, 235, 0.05);
+        
+        &::before {
+          opacity: 1;
+        }
+
+        .logo-svg path {
+          fill: var(--primary-color);
+          filter: drop-shadow(0 0 8px rgba(37, 99, 235, 0.5));
+        }
+
+        .app-title {
+          transform: scale(1.02);
+          text-shadow: 0 0 20px rgba(37, 99, 235, 0.3);
+        }
+
+        .app-subtitle {
+          color: var(--text-primary);
+        }
+      }
+
+      &:active {
+        transform: translateY(0);
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--primary-color);
+        outline-offset: 2px;
+      }
     }
 
-    .logo-icon {
-      width: 32px;
-      height: 32px;
-      color: var(--primary-color);
+    .logo-svg {
+      transition: all 0.3s ease;
+      filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.2));
+
+      path {
+        transition: all 0.3s ease;
+      }
+    }
+
+    .title-wrapper {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
     }
 
     .app-title {
@@ -48,6 +106,23 @@ import { VersionService } from '../../services/version.service';
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
       background-clip: text;
+      transition: all 0.3s ease;
+      letter-spacing: -0.02em;
+    }
+
+    .app-subtitle {
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: var(--text-muted);
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      transition: color 0.3s ease;
+    }
+
+    .logo-icon {
+      width: 32px;
+      height: 32px;
+      color: var(--primary-color);
     }
 
     .header-actions {
@@ -175,7 +250,8 @@ export class HeaderComponent implements OnInit, OnDestroy {
   constructor(
     private websocketService: WebsocketService,
     private notificationService: NotificationService,
-    private versionService: VersionService
+    private versionService: VersionService,
+    private router: Router
   ) {}
 
   ngOnInit(): void {
@@ -203,15 +279,9 @@ export class HeaderComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
-    if (this.subscription) {
-      this.subscription.unsubscribe();
-    }
-    if (this.notificationSubscription) {
-      this.notificationSubscription.unsubscribe();
-    }
-    if (this.versionSubscription) {
-      this.versionSubscription.unsubscribe();
-    }
+    this.subscription?.unsubscribe();
+    this.notificationSubscription?.unsubscribe();
+    this.versionSubscription?.unsubscribe();
   }
 
   toggleNotificationPanel(): void {
@@ -220,5 +290,9 @@ export class HeaderComponent implements OnInit, OnDestroy {
 
   closeNotificationPanel(): void {
     this.showNotificationPanel = false;
+  }
+
+  navigateToDashboard(): void {
+    this.router.navigate(['/']);
   }
 }
