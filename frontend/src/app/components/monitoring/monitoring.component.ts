@@ -36,6 +36,8 @@ export class MonitoringComponent implements OnInit, OnDestroy {
   showProcessDetails = false;
   loadingProcesses = false;
   private subscriptions: Subscription[] = [];
+  private timeUpdateInterval: any;
+  currentTime = new Date(); // Add current time tracker
 
   constructor(
     private monitoringService: MonitoringService,
@@ -53,11 +55,17 @@ export class MonitoringComponent implements OnInit, OnDestroy {
 
     this.loadMonitors();
     this.startPerformanceMonitoring();
+    this.startTimeUpdateInterval(); // Start time update interval
   }
 
   ngOnDestroy(): void {
     // Cleanup subscriptions
     this.subscriptions.forEach(sub => sub.unsubscribe());
+
+    // Clear time update interval
+    if (this.timeUpdateInterval) {
+      clearInterval(this.timeUpdateInterval);
+    }
   }
 
   private subscribeToConnectionStatus(): void {
@@ -80,6 +88,13 @@ export class MonitoringComponent implements OnInit, OnDestroy {
     this.monitoringService.getMonitorStatus().subscribe(monitors => {
       this.monitors = monitors;
     });
+
+    // Reload monitors every 30 seconds to refresh last_update times
+    setInterval(() => {
+      if (this.isSystemActive) {
+        this.monitoringService.loadAllMonitors();
+      }
+    }, 30000); // Reload every 30 seconds
   }
 
   private startPerformanceMonitoring(): void {
@@ -91,6 +106,16 @@ export class MonitoringComponent implements OnInit, OnDestroy {
         this.cdr.detectChanges();
       });
     });
+  }
+
+  private startTimeUpdateInterval(): void {
+    // Update current time every 10 seconds to refresh relative times
+    this.timeUpdateInterval = setInterval(() => {
+      this.ngZone.run(() => {
+        this.currentTime = new Date();
+        this.cdr.detectChanges();
+      });
+    }, 10000); // Update every 10 seconds
   }
 
   private getDefaultPerformance(): SystemPerformance {
@@ -125,17 +150,32 @@ export class MonitoringComponent implements OnInit, OnDestroy {
 
     try {
       const date = new Date(timestamp);
-      const now = new Date();
+
+      // Check if date is valid
+      if (isNaN(date.getTime())) {
+        return 'Never';
+      }
+
+      const now = this.currentTime; // Use tracked current time
       const diffMs = now.getTime() - date.getTime();
+
+      // If timestamp is in future or invalid, show "Never"
+      if (diffMs < 0) {
+        return 'Never';
+      }
+
       const diffSecs = Math.floor(diffMs / 1000);
 
+      if (diffSecs < 10) return 'Just now';
       if (diffSecs < 60) return `${diffSecs}s ago`;
       const diffMins = Math.floor(diffSecs / 60);
       if (diffMins < 60) return `${diffMins}m ago`;
       const diffHours = Math.floor(diffMins / 60);
-      return `${diffHours}h ago`;
+      if (diffHours < 24) return `${diffHours}h ago`;
+      const diffDays = Math.floor(diffHours / 24);
+      return `${diffDays}d ago`;
     } catch {
-      return 'Unknown';
+      return 'Never';
     }
   }
 

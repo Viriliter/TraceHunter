@@ -1076,6 +1076,58 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
     thread = threading.Thread(target=update_alerts, daemon=True)
     thread.start()
 
+    # Start periodic monitor status updater
+    def update_monitor_heartbeat():
+        """Periodically update monitor last_update timestamps for active monitors"""
+        import time
+        from backend.core.session_manager import SessionManager
+        from backend.core.task_manager import TaskManager
+
+        while True:
+            try:
+                time.sleep(20)  # Update every 20 seconds
+
+                task_manager = TaskManager.get()
+                session_manager = SessionManager.get()
+
+                # Get all available monitors
+                all_monitors = session_manager.get_available_monitor_names()
+
+                for monitor_name in all_monitors:
+                    # Only update if monitor is actually running
+                    if task_manager.is_task_running(monitor_name):
+                        # Get current monitor status
+                        current_status = session_manager.get_monitor_status(monitor_name) or {}
+
+                        # Update last_update timestamp
+                        current_status['last_update'] = datetime.now().isoformat()
+
+                        # Preserve other status fields
+                        if 'name' not in current_status:
+                            current_status['name'] = monitor_name
+                        if 'status' not in current_status:
+                            current_status['status'] = 'active'
+                        if 'events_processed' not in current_status:
+                            current_status['events_processed'] = 0
+
+                        # Update in SessionManager
+                        session_manager.update_monitor_status(monitor_name, current_status)
+
+                        # Also update the global monitor_stats
+                        monitor_stats[monitor_name] = current_status
+
+                        # Emit monitor update via WebSocket
+                        socketio.emit('monitor_update', current_status, namespace='/')
+
+                        LogManager().trace(f"Monitor heartbeat: {monitor_name} updated")
+
+            except Exception as e:
+                LogManager().error(f"Error in monitor heartbeat updater: {e}")
+
+    heartbeat_thread = threading.Thread(target=update_monitor_heartbeat, daemon=True)
+    heartbeat_thread.start()
+    LogManager().info("Monitor heartbeat updater started")
+
     # WebSocket event handlers
     @socketio.on('connect')
     def handle_connect():

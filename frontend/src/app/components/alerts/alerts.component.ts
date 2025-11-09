@@ -1,4 +1,4 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, OnDestroy, ChangeDetectorRef, NgZone } from '@angular/core';
 import { NgClass, JsonPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { AlertService } from '../../services/alert.service';
@@ -11,19 +11,44 @@ import { Alert } from '../../models/alert.model';
   templateUrl: './alerts.component.html',
   styleUrls: ['./alerts.component.scss']
 })
-export class AlertsComponent implements OnInit {
+export class AlertsComponent implements OnInit, OnDestroy {
   alerts: Alert[] = [];
   filteredAlerts: Alert[] = [];
   severityFilter = '';
   selectedAlert: Alert | null = null;
+  private timeUpdateInterval: any;
+  currentTime = new Date(); // Add current time tracker
 
-  constructor(private alertService: AlertService) {}
+  constructor(
+    private alertService: AlertService,
+    private cdr: ChangeDetectorRef,
+    private ngZone: NgZone
+  ) {}
 
   ngOnInit(): void {
     this.alertService.alerts$.subscribe(alerts => {
       this.alerts = alerts;
       this.applyFilters();
     });
+
+    this.startTimeUpdateInterval(); // Start time update interval
+  }
+
+  ngOnDestroy(): void {
+    // Clear time update interval
+    if (this.timeUpdateInterval) {
+      clearInterval(this.timeUpdateInterval);
+    }
+  }
+
+  private startTimeUpdateInterval(): void {
+    // Update current time every 10 seconds to refresh relative times
+    this.timeUpdateInterval = setInterval(() => {
+      this.ngZone.run(() => {
+        this.currentTime = new Date();
+        this.cdr.detectChanges();
+      });
+    }, 10000); // Update every 10 seconds
   }
 
   applyFilters(): void {
@@ -189,9 +214,39 @@ export class AlertsComponent implements OnInit {
   }
 
   formatTime(timestamp: string): string {
+    if (!timestamp) {
+      return 'Unknown';
+    }
+
     try {
       const date = new Date(timestamp);
-      return date.toLocaleString();
+
+      // Check if date is valid
+      if (isNaN(date.getTime())) {
+        return 'Invalid date';
+      }
+
+      const now = this.currentTime; // Use tracked current time
+      const diffMs = now.getTime() - date.getTime();
+
+      // If timestamp is in future, show actual date
+      if (diffMs < 0) {
+        return date.toLocaleString();
+      }
+
+      const diffSecs = Math.floor(diffMs / 1000);
+
+      if (diffSecs < 10) return 'Just now';
+      if (diffSecs < 60) return `${diffSecs}s ago`;
+      const diffMins = Math.floor(diffSecs / 60);
+      if (diffMins < 60) return `${diffMins}m ago`;
+      const diffHours = Math.floor(diffMins / 60);
+      if (diffHours < 24) return `${diffHours}h ago`;
+      const diffDays = Math.floor(diffHours / 24);
+      if (diffDays < 7) return `${diffDays}d ago`;
+
+      // For older dates, show actual date
+      return date.toLocaleDateString();
     } catch {
       return timestamp;
     }

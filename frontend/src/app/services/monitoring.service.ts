@@ -130,8 +130,7 @@ export class MonitoringService {
       },
       error => {
         console.error('Error loading monitors via HTTP:', error);
-        // Use mock data as last resort
-        this.monitorsSubject.next(this.getMockMonitors());
+        this.monitorsSubject.next([]);
       }
     );
   }
@@ -180,35 +179,6 @@ export class MonitoringService {
 
   getTopActiveProcesses(): Observable<any> {
     return this.http.get(`${this.apiUrl}/monitors/process/top-active`);
-  }
-
-  private getMockMonitors(): MonitorStatus[] {
-    return [
-      {
-        name: 'File System Monitor',
-        status: 'inactive',
-        last_update: new Date().toISOString(),
-        events_processed: 0
-      },
-      {
-        name: 'I/O Monitor',
-        status: 'inactive',
-        last_update: new Date().toISOString(),
-        events_processed: 0
-      },
-      {
-        name: 'Registry Monitor',
-        status: 'inactive',
-        last_update: new Date().toISOString(),
-        events_processed: 0
-      },
-      {
-        name: 'Process Monitor',
-        status: 'inactive',
-        last_update: new Date().toISOString(),
-        events_processed: 0
-      }
-    ];
   }
 
   private trackMonitorStateChanges(monitor: MonitorStatus): void {

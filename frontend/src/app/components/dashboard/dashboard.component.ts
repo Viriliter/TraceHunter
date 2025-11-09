@@ -22,6 +22,8 @@ export class DashboardComponent implements OnInit, OnDestroy {
   isReconnecting = false;
   reconnectionStatus = { attempts: 0, maxAttempts: 20, canRetry: true };
   private subscriptions: Subscription[] = [];
+  private timeUpdateInterval: any;
+  currentTime = new Date(); // Add current time tracker
 
   constructor(
     private alertService: AlertService,
@@ -39,6 +41,7 @@ export class DashboardComponent implements OnInit, OnDestroy {
     this.loadMonitors();
     this.subscribeToAlerts();
     this.startPerformanceMonitoring();
+    this.startTimeUpdateInterval(); // Start time update interval
 
     // Check reconnection status periodically
     this.checkReconnectionStatus();
@@ -47,6 +50,11 @@ export class DashboardComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     // Cleanup subscriptions
     this.subscriptions.forEach(sub => sub.unsubscribe());
+
+    // Clear time update interval
+    if (this.timeUpdateInterval) {
+      clearInterval(this.timeUpdateInterval);
+    }
   }
 
   private subscribeToConnectionStatus(): void {
@@ -96,6 +104,13 @@ export class DashboardComponent implements OnInit, OnDestroy {
     this.monitoringService.getMonitorStatus().subscribe(monitors => {
       this.monitors = monitors;
     });
+
+    // Reload monitors every 30 seconds to refresh last_update times
+    setInterval(() => {
+      if (this.isSystemActive) {
+        this.monitoringService.loadAllMonitors();
+      }
+    }, 30000); // Reload every 30 seconds
   }
 
   private subscribeToAlerts(): void {
@@ -117,6 +132,16 @@ export class DashboardComponent implements OnInit, OnDestroy {
         this.cdr.detectChanges();
       });
     });
+  }
+
+  private startTimeUpdateInterval(): void {
+    // Update current time every 10 seconds to refresh relative times
+    this.timeUpdateInterval = setInterval(() => {
+      this.ngZone.run(() => {
+        this.currentTime = new Date();
+        this.cdr.detectChanges();
+      });
+    }, 10000); // Update every 10 seconds
   }
 
   private getDefaultPerformance(): SystemPerformance {
@@ -170,17 +195,30 @@ export class DashboardComponent implements OnInit, OnDestroy {
 
     try {
       const date = new Date(timestamp);
-      const now = new Date();
+
+      // Check if date is valid
+      if (isNaN(date.getTime())) {
+        return 'Never';
+      }
+
+      const now = this.currentTime; // Use tracked current time
       const diffMs = now.getTime() - date.getTime();
+
+      // If timestamp is in future or invalid, show "Never"
+      if (diffMs < 0) {
+        return 'Never';
+      }
+
       const diffMins = Math.floor(diffMs / 60000);
 
       if (diffMins < 1) return 'Just now';
       if (diffMins < 60) return `${diffMins}m ago`;
       const diffHours = Math.floor(diffMins / 60);
       if (diffHours < 24) return `${diffHours}h ago`;
-      return date.toLocaleDateString();
+      const diffDays = Math.floor(diffHours / 24);
+      return `${diffDays}d ago`;
     } catch {
-      return 'Unknown';
+      return 'Never';
     }
   }
 
