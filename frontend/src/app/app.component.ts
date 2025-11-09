@@ -7,6 +7,7 @@ import { NotificationToastComponent } from './components/notification-toast/noti
 import { FooterComponent } from './components/footer/footer.component';
 import { WebsocketService } from './services/websocket.service';
 import { NotificationService } from './services/notification.service';
+import { AlertService } from './services/alert.service';
 
 @Component({
   selector: 'app-root',
@@ -40,12 +41,12 @@ export class AppComponent implements OnInit {
 
   constructor(
     private websocketService: WebsocketService,
-    private notificationService: NotificationService
+    private notificationService: NotificationService,
+    private alertService: AlertService
   ) {}
 
   ngOnInit(): void {
-    // WebSocket notification handling is managed by alert.service.ts
-    // No initialization needed here to avoid duplicate notifications
-    console.log('✅ App initialized - Notifications handled by alert.service.ts');
+    // WebSocket and AlertService are now initialized on app startup
+    console.log('✅ App initialized - WebSocket is ready');
   }
 }

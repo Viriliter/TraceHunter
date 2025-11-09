@@ -24,6 +24,8 @@ export class AlertService {
 
   private initializeWebSocket(): void {
     // Listen for initial alerts when connection is established
+    console.log('Alert service initialized the WebSocket');
+
     this.websocketService.initialAlerts.subscribe(alerts => {
       console.log('📥 Received initial alerts from WebSocket:', alerts);
       const parsedAlerts = this.parseAlerts(alerts);
@@ -48,23 +50,11 @@ export class AlertService {
       this.alertsSubject.next([parsedAlert, ...currentAlerts]);
 
       // Add new alert to notification service (unread, will show toast)
-      // For High and Critical severity alerts, ensure they are NOT marked as read
-      const shouldMarkAsRead = false;
-      this.notificationService.addNotification(parsedAlert, shouldMarkAsRead);
+      this.notificationService.addNotification(parsedAlert, false);
 
       // Play sound notification for High and Critical alerts
       if (this.isHighPriorityAlert(parsedAlert)) {
         this.playNotificationSound();
-      }
-    });
-
-    // Fallback: Load initial data via HTTP if WebSocket is not connected
-    this.websocketService.connectionStatus.subscribe(connected => {
-      if (connected) {
-        console.log('✅ WebSocket connected - using real-time updates');
-      } else {
-        console.log('⚠️ WebSocket disconnected - using HTTP fallback');
-        this.loadAlertsViaHttp();
       }
     });
   }
@@ -84,22 +74,6 @@ export class AlertService {
     }
   }
 
-  private loadAlertsViaHttp(): void {
-    this.http.get<any[]>(`${this.apiUrl}/alerts`).subscribe(alerts => {
-      const parsedAlerts = this.parseAlerts(alerts);
-      // Sort alerts by timestamp descending (most recent first)
-      const sortedAlerts = parsedAlerts.sort((a, b) =>
-        new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
-      );
-      this.alertsSubject.next(sortedAlerts);
-
-      // Add alerts to notification service (mark as read for HTTP fallback)
-      sortedAlerts.forEach(alert => {
-        this.notificationService.addNotification(alert, true);
-      });
-    });
-  }
-
   getAlerts(): Observable<Alert[]> {
     return this.alerts$;
   }
@@ -110,6 +84,7 @@ export class AlertService {
 
   private parseAlert(alert: any): Alert {
     // If already parsed object from WebSocket
+    console.log("Parsing alert:", alert);
     if (alert.id && alert.severity && alert.message) {
       return {
         id: alert.id,

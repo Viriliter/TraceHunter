@@ -105,6 +105,10 @@ export class ProcessTreeComponent implements OnInit, OnDestroy {
   loadProcessTree() {
     this.loading = true;
     this.error = null;
+    
+    // Clear existing tree to prevent stale data display
+    this.flattenedTree = [];
+    this.processTreeData = null;
 
     this.http.get<ProcessTreeData>('/api/process-tree').subscribe({
       next: (data) => {
