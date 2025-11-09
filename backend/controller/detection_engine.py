@@ -2013,24 +2013,24 @@ class DetectionEngine(BaseTask):
 
     async def _evaluate_and_alert(self, process_node: ProcessNode) -> None:
         """Evaluate process threat and generate alerts if needed"""
-        # Apply innocence inheritance
-        innocence_multiplier = self._compute_innocence_multiplier(process_node)
-        effective_score = process_node.suspicion_score * innocence_multiplier
+        # Use raw suspicion score for threat level calculation
+        # Child processes should be evaluated on their own merit, not diminished by parent innocence
+        raw_score = process_node.suspicion_score
 
-        # Update threat level based on effective score
-        self._update_threat_level_by_score(process_node, effective_score)
+        # Update threat level based on raw score
+        self._update_threat_level_by_score(process_node, raw_score)
 
         # Check multi-category requirement for high-impact alerts
         categories_hit = set(match.rule.category for match in process_node.matched_rules)
 
-        # Generate alert if threshold exceeded
-        if effective_score >= self.thresholds['suspicion_score_alert_threshold']:
+        # Generate alert if threshold exceeded (using raw score)
+        if raw_score >= self.thresholds['suspicion_score_alert_threshold']:
             # For critical/high severity, require multiple category hits
             if process_node.threat_level in ["Critical", "High"]:
                 if len(categories_hit) >= self.thresholds['multi_category_threshold']:
-                    await self._generate_alert(process_node, effective_score, categories_hit)
+                    await self._generate_alert(process_node, raw_score, categories_hit)
             else:
-                await self._generate_alert(process_node, effective_score, categories_hit)
+                await self._generate_alert(process_node, raw_score, categories_hit)
 
     def _compute_innocence_multiplier(self, process_node: ProcessNode, min_multiplier: float = 0.5) -> float:
         """
