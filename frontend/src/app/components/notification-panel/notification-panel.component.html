@@ -58,7 +58,15 @@
                 <span class="notification-time">{{ formatTimestamp(notification.timestamp) }}</span>
               </div>
 
-              <div class="notification-message">{{ notification.alert.message }}</div>
+              <div class="notification-message"
+                   [class.expandable]="isMessageLong(notification.alert.message)"
+                   [class.expanded]="isExpanded(notification.id)"
+                   (click)="isMessageLong(notification.alert.message) ? toggleExpand(notification.id, $event) : null">
+                {{ notification.alert.message }}
+                @if (isMessageLong(notification.alert.message) && !isExpanded(notification.id)) {
+                  <span class="expand-hint">... Click to expand</span>
+                }
+              </div>
 
               @if (notification.alert.process_name) {
                 <div class="notification-details">
@@ -92,4 +100,3 @@
     }
   </div>
 </div>
-

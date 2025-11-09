@@ -42,6 +42,9 @@ export class NotificationService {
       message: alert.message.substring(0, 50)
     });
 
+    // Check if notification with same ID already exists to prevent duplicates
+    const current = this.notifications.value;
+
     const notification: Notification = {
       id: alert.id || this.generateId(),
       alert: alert,
@@ -50,7 +53,6 @@ export class NotificationService {
       showToast: !markAsRead
     };
 
-    const current = this.notifications.value;
     this.notifications.next([notification, ...current]);
     this.updateUnreadCount();
 

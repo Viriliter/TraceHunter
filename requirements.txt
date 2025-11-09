@@ -8,3 +8,8 @@ python-socketio~=5.14.2
 PyYAML~=6.0.3
 colorama~=0.4.6
 requests~=2.31.0
+
+pywintrace~=0.2.0
+asyncio~=4.0.0
+Flask-SocketIO~=5.5.1
+setuptools~=80.9.0

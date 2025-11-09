@@ -326,17 +326,26 @@ class AlertHandler(BaseTask):
                 involved_process_name=alert.process_name,
                 involved_process_id=alert.pid,
                 involved_process_path=alert.process_path,
-                related_events=alert.related_events
+                related_events=alert.related_events,
+                score=alert.score,
+                response_plan=alert.response_plan
             )
 
             # Publish to ALERT channel for frontend consumption
             await self._broker.publish(Channel.ALERT, alert_event)
+
+            LogManager.get().info(
+                f"Alert published to ALERT channel: {alert.alert_id} - {alert.severity} - {alert.process_name}",
+                source=self.task_name
+            )
 
         except Exception as e:
             LogManager.get().error(
                 f"Error publishing alert to frontend: {e}",
                 source=self.task_name
             )
+            import traceback
+            LogManager.get().error(f"Traceback: {traceback.format_exc()}", source=self.task_name)
 
     def get_alerts(self, limit: int = 100, severity_filter: Optional[str] = None) -> List[AlertData]:
         """Get stored alerts with optional filtering"""

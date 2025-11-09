@@ -12,6 +12,7 @@ import { Subscription } from 'rxjs';
 })
 export class NotificationToastComponent implements OnInit, OnDestroy {
   toastNotifications: Notification[] = [];
+  expandedToasts: Set<string> = new Set(); // Track which toasts are expanded
   private subscription?: Subscription;
 
   constructor(private notificationService: NotificationService) {}
@@ -38,6 +39,25 @@ export class NotificationToastComponent implements OnInit, OnDestroy {
 
   closeToast(notificationId: string): void {
     this.notificationService.removeFromToastQueue(notificationId);
+    this.expandedToasts.delete(notificationId); // Clean up expanded state
+  }
+
+  toggleExpand(notificationId: string, event: Event): void {
+    event.stopPropagation(); // Prevent any parent click handlers
+    if (this.expandedToasts.has(notificationId)) {
+      this.expandedToasts.delete(notificationId);
+    } else {
+      this.expandedToasts.add(notificationId);
+    }
+  }
+
+  isExpanded(notificationId: string): boolean {
+    return this.expandedToasts.has(notificationId);
+  }
+
+  isMessageLong(message: string): boolean {
+    // Consider message long if it's more than 100 characters
+    return message.length > 100;
   }
 
   getSeverityClass(severity: string): string {

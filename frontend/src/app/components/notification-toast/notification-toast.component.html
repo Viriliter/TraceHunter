@@ -14,7 +14,15 @@
           <span class="toast-title">{{ notification.alert.type }}</span>
           <span class="toast-severity">{{ notification.alert.severity }}</span>
         </div>
-        <div class="toast-message">{{ notification.alert.message }}</div>
+        <div class="toast-message"
+             [class.expandable]="isMessageLong(notification.alert.message)"
+             [class.expanded]="isExpanded(notification.id)"
+             (click)="isMessageLong(notification.alert.message) ? toggleExpand(notification.id, $event) : null">
+          {{ notification.alert.message }}
+          @if (isMessageLong(notification.alert.message) && !isExpanded(notification.id)) {
+            <span class="expand-hint">... Click to expand</span>
+          }
+        </div>
         @if (notification.alert.process_name) {
           <div class="toast-process">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
@@ -36,4 +44,3 @@
     </div>
   }
 </div>
-

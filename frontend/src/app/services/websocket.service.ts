@@ -21,6 +21,7 @@ export class WebsocketService implements OnDestroy {
   private initialMonitors$ = new Subject<any[]>();
   private performanceUpdate$ = new Subject<any>();
   private indexingProgress$ = new Subject<any>();
+  private notification$ = new Subject<any>();
 
   constructor() {
     this.initializeConnection();
@@ -150,6 +151,12 @@ export class WebsocketService implements OnDestroy {
       this.indexingProgress$.next(progress);
     });
 
+    // Notification events (for High and Critical severity alerts)
+    this.socket.on('notification', (notification: any) => {
+      console.log('🔔 Notification received:', notification);
+      this.notification$.next(notification);
+    });
+
     // Error handling
     this.socket.on('error', (error: any) => {
       console.error('WebSocket error:', error);
@@ -189,6 +196,10 @@ export class WebsocketService implements OnDestroy {
     return this.indexingProgress$.asObservable();
   }
 
+  get notifications(): Observable<any> {
+    return this.notification$.asObservable();
+  }
+
   // Methods to emit events
   requestInitialData(): void {
     if (this.isConnected()) {
@@ -219,16 +230,35 @@ export class WebsocketService implements OnDestroy {
     this.reconnectAttempts = 0;
 
     if (this.socket) {
-      if (!this.socket.connected) {
-        this.socket.connect();
+      // Force disconnect first if already connected
+      if (this.socket.connected) {
+        console.log('🔌 Disconnecting existing socket...');
+        this.socket.disconnect();
       }
+
+      // Small delay to ensure clean disconnect
+      setTimeout(() => {
+        console.log('🔌 Reconnecting socket...');
+        this.socket.connect();
+
+        // Wait a moment and check connection status
+        setTimeout(() => {
+          if (this.socket.connected) {
+            console.log('✅ Manual reconnection successful');
+          } else {
+            console.log('⏳ Connection in progress...');
+          }
+        }, 1000);
+      }, 100);
     } else {
       // Reinitialize if socket is null
+      console.log('🔧 Reinitializing socket connection...');
       this.initializeConnection();
     }
 
-    // Restart connection monitoring if not running
-    if (!this.reconnectInterval$) {
+    // Ensure connection monitoring is running
+    if (!this.reconnectInterval$ || this.reconnectInterval$.closed) {
+      console.log('🔄 Starting connection monitoring...');
       this.startConnectionMonitoring();
     }
   }

@@ -14,6 +14,7 @@ export class NotificationPanelComponent implements OnInit, OnDestroy {
   @Output() close = new EventEmitter<void>();
 
   notifications: Notification[] = [];
+  expandedNotifications: Set<string> = new Set(); // Track which notifications are expanded
   private subscription?: Subscription;
 
   constructor(private notificationService: NotificationService) {}
@@ -21,7 +22,12 @@ export class NotificationPanelComponent implements OnInit, OnDestroy {
   ngOnInit(): void {
     this.subscription = this.notificationService.notifications$.subscribe(
       notifications => {
-        this.notifications = notifications;
+        // Sort notifications by timestamp - newest first (descending order)
+        this.notifications = [...notifications].sort((a, b) => {
+          const timeA = new Date(a.timestamp).getTime();
+          const timeB = new Date(b.timestamp).getTime();
+          return timeB - timeA; // Descending order (newest first)
+        });
       }
     );
   }
@@ -43,6 +49,25 @@ export class NotificationPanelComponent implements OnInit, OnDestroy {
   deleteNotification(event: Event, notificationId: string): void {
     event.stopPropagation();
     this.notificationService.deleteNotification(notificationId);
+    this.expandedNotifications.delete(notificationId); // Clean up expanded state
+  }
+
+  toggleExpand(notificationId: string, event: Event): void {
+    event.stopPropagation(); // Prevent marking as read when clicking to expand
+    if (this.expandedNotifications.has(notificationId)) {
+      this.expandedNotifications.delete(notificationId);
+    } else {
+      this.expandedNotifications.add(notificationId);
+    }
+  }
+
+  isExpanded(notificationId: string): boolean {
+    return this.expandedNotifications.has(notificationId);
+  }
+
+  isMessageLong(message: string): boolean {
+    // Consider message long if it's more than 100 characters
+    return message.length > 100;
   }
 
   markAllAsRead(): void {
@@ -52,6 +77,7 @@ export class NotificationPanelComponent implements OnInit, OnDestroy {
   clearAll(): void {
     if (confirm('Are you sure you want to clear all notifications?')) {
       this.notificationService.clearAllNotifications();
+      this.expandedNotifications.clear(); // Clear all expanded states
     }
   }
 
@@ -91,4 +117,3 @@ export class NotificationPanelComponent implements OnInit, OnDestroy {
     return new Date(timestamp).toLocaleDateString();
   }
 }
-

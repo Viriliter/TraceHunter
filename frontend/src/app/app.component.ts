@@ -1,10 +1,12 @@
-import { Component } from '@angular/core';
+import { Component, OnInit } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
 import { HeaderComponent } from './components/header/header.component';
 import { SidebarComponent } from './components/sidebar/sidebar.component';
 import { IndexingOverlayComponent } from './components/indexing-overlay/indexing-overlay.component';
 import { NotificationToastComponent } from './components/notification-toast/notification-toast.component';
 import { FooterComponent } from './components/footer/footer.component';
+import { WebsocketService } from './services/websocket.service';
+import { NotificationService } from './services/notification.service';
 
 @Component({
   selector: 'app-root',
@@ -33,6 +35,17 @@ import { FooterComponent } from './components/footer/footer.component';
     }
   `]
 })
-export class AppComponent {
+export class AppComponent implements OnInit {
   title = 'TraceHunter';
+
+  constructor(
+    private websocketService: WebsocketService,
+    private notificationService: NotificationService
+  ) {}
+
+  ngOnInit(): void {
+    // WebSocket notification handling is managed by alert.service.ts
+    // No initialization needed here to avoid duplicate notifications
+    console.log('✅ App initialized - Notifications handled by alert.service.ts');
+  }
 }

@@ -257,8 +257,27 @@ def create_app():
     # Enable CORS
     CORS(app)
 
-    # Initialize SocketIO
-    SOCKETIO = SocketIO(app, cors_allowed_origins="*", async_mode='threading')
+    # Initialize SocketIO with optimized settings
+    # Use 'eventlet' or 'gevent' for better WebSocket performance
+    # If neither is installed, 'threading' is used as fallback
+    try:
+        import eventlet
+        SOCKETIO = SocketIO(app, cors_allowed_origins="*", async_mode='eventlet',
+                          logger=False, engineio_logger=False)
+        LogManager.get().debug("SocketIO initialized with eventlet async mode", source="INIT")
+    except ImportError:
+        try:
+            import gevent
+            SOCKETIO = SocketIO(app, cors_allowed_origins="*", async_mode='gevent',
+                              logger=False, engineio_logger=False)
+            LogManager.get().debug("SocketIO initialized with gevent async mode", source="INIT")
+        except ImportError:
+            # Fallback to threading mode with error suppression
+            SOCKETIO = SocketIO(app, cors_allowed_origins="*", async_mode='threading',
+                              logger=False, engineio_logger=False,
+                              ping_timeout=60, ping_interval=25)
+            LogManager.get().warning("SocketIO using threading mode (eventlet/gevent not installed). "
+                                   "Install eventlet for better WebSocket performance.", source="INIT")
 
     # Import routes
     register_routes(app, BROKER, SOCKETIO)
