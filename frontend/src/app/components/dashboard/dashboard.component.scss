@@ -349,7 +349,7 @@
 
 .monitors-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 320px));
+  grid-template-columns: repeat(auto-fill, minmax(280px, 350px));
   gap: 1.5rem;
   justify-content: start;
   padding: 0.5rem;
@@ -360,7 +360,7 @@
   border-radius: 16px;
   padding: 1.75rem;
   border: 1px solid rgba(71, 85, 105, 0.4);
-  max-width: 320px;
+  max-width: 350px;
   width: 100%;
   transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
   position: relative;
