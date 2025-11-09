@@ -2121,7 +2121,7 @@ class DetectionEngine(BaseTask):
 
         description = (
             f"RANSOMWARE ACTIVITY DETECTED - Process {process_node.name} (PID: {process_node.pid}). "
-            f"Effective Suspicion Score: {effective_score:.1f} (Raw: {process_node.suspicion_score:.1f}). "
+            f"Suspicion Score: {effective_score:.1f}. "
             f"Matched Rules: {matched_rules_desc}. "
             f"File Operations: {process_node.files_created} created, "
             f"{process_node.files_modified} modified, {process_node.files_deleted} deleted. "
@@ -2139,8 +2139,8 @@ class DetectionEngine(BaseTask):
             related_events=related_events
         )
 
-        # Publish alert to MONITOR channel (AlertHandler will pick it up)
-        await self._broker.publish(Channel.MONITOR, alert)
+        # Publish alert to ALERT_RAW channel (AlertHandler will process and forward to frontend)
+        await self._broker.publish(Channel.ALERT_RAW, alert)
 
         LogManager.get().critical(
             f"ALERT GENERATED: {process_node.threat_level} severity - {description}",

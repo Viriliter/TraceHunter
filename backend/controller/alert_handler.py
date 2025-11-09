@@ -98,7 +98,8 @@ class AlertHandler(BaseTask):
         from backend.controller.response_orchestrator import ResponseOrchestrator
         self._orchestrator = ResponseOrchestrator()
 
-        async for event in self._broker.subscribe(Channel.MONITOR, stop_check=self.is_stopped):
+        # Listen to ALERT_RAW channel for raw alerts from DetectionEngine
+        async for event in self._broker.subscribe(Channel.ALERT_RAW, stop_check=self.is_stopped):
             if not self.should_continue():
                 break
 

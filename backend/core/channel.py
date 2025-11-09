@@ -6,7 +6,8 @@ class Channel(Enum):
     EXECUTOR = "Executor"
     ANALYSIS = "Analysis"
     USER = "User"
-    ALERT = "Alert"
+    ALERT_RAW = "AlertRaw"  # DetectionEngine -> AlertHandler (raw alerts)
+    ALERT = "Alert"  # AlertHandler -> Frontend (processed alerts)
 
     def __str__(self):
         return self.value

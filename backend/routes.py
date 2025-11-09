@@ -811,7 +811,8 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
 
         async def listen_alerts():
             nonlocal alert_counter
-            async for event in broker.subscribe(Channel.MONITOR):
+            # Listen to ALERT channel for processed alerts from AlertHandler
+            async for event in broker.subscribe(Channel.ALERT):
                 event_type = event.get_type()
                 payload = event.get_payload()
                 provider = event.get_provider()
@@ -824,11 +825,12 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
                     unique_id = f"{int(datetime.now().timestamp() * 1000)}-{alert_counter}"
 
                     # Parse alert from new event payload structure
+                    severity = payload.get("severity", "Medium")
                     alert_obj = {
                         "id": unique_id,
                         "alert_id": payload.get("alert_id", f"alert-{alert_counter}"),
                         "type": "Security Alert",
-                        "severity": payload.get("severity", "Medium"),
+                        "severity": severity,
                         "message": payload.get("description", str(event)),
                         "timestamp": metadata.timestamp,
                         "source": provider,
@@ -836,7 +838,9 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
                         "process_id": payload.get("involved_process_id"),
                         "process_path": payload.get("involved_process_path"),
                         "details": {
-                            "related_events": payload.get("related_events", [])
+                            "related_events": payload.get("related_events", []),
+                            "response_plan": payload.get("response_plan"),
+                            "score": payload.get("score", 0)
                         }
                     }
 
@@ -846,11 +850,34 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
 
                     # Emit alert to all connected clients via WebSocket
                     socketio.emit('new_alert', alert_obj, namespace='/')
-                    LogManager().trace(f"Alert emitted via WebSocket: [{alert_obj['severity']}] {alert_obj['message']}")
 
-                elif event_type == EventType.SYSTEM:
+                    # Generate notification for High and Critical severity alerts
+                    if severity in ["High", "Critical"]:
+                        notification_obj = {
+                            "id": f"notif-{unique_id}",
+                            "type": "alert",
+                            "severity": severity,
+                            "title": f"{severity} Severity Alert",
+                            "message": f"Ransomware activity detected: {payload.get('involved_process_name', 'Unknown')}",
+                            "timestamp": datetime.now().isoformat(),
+                            "data": alert_obj
+                        }
+                        socketio.emit('notification', notification_obj, namespace='/')
+                        LogManager().warning(f"High-priority notification sent: [{severity}] {payload.get('involved_process_name', 'Unknown')}")
+
+                    LogManager().trace(f"Alert emitted via WebSocket: [{severity}] {alert_obj['message']}")
+
+        async def listen_system_events():
+            # Listen to SYSTEM channel for monitor status and system activity
+            async for event in broker.subscribe(Channel.SYSTEM):
+                event_type = event.get_type()
+                payload = event.get_payload()
+                provider = event.get_provider()
+                metadata = event.metadata
+
+                if event_type == EventType.SYSTEM:
                     # Handle SYSTEM events (performance metrics, monitor status)
-                    event_detail = payload.get("event_detail", "")
+                    event_detail = payload.get("event_type_detail") or payload.get("event_detail", "")
                     details = payload.get("details", {})
 
                     if event_detail == "PerformanceMetrics":
@@ -867,9 +894,10 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
                         from backend.core.session_manager import SessionManager
 
                         monitor_name = details.get("monitor", "Unknown")
+                        status = details.get("status", "active")
                         monitor_data = {
                             "name": monitor_name,
-                            "status": details.get("status", "active"),
+                            "status": status,
                             "events_processed": details.get("events_processed", 0),
                             "last_update": details.get("last_update", metadata.timestamp)
                         }
@@ -882,27 +910,44 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
 
                         # Emit monitor status update
                         socketio.emit('monitor_update', monitor_data, namespace='/')
+
+                        # Generate notification for monitor status changes
+                        if status in ["stopped", "error", "stale"]:
+                            notification_obj = {
+                                "id": f"notif-monitor-{monitor_name}-{int(datetime.now().timestamp() * 1000)}",
+                                "type": "monitor_status",
+                                "severity": "Medium" if status == "stale" else "High",
+                                "title": "Monitor Status Change",
+                                "message": f"Monitor '{monitor_name}' status changed to: {status}",
+                                "timestamp": datetime.now().isoformat(),
+                                "data": monitor_data
+                            }
+                            socketio.emit('notification', notification_obj, namespace='/')
+                            LogManager().info(f"Monitor status notification sent: {monitor_name} -> {status}")
+
                         LogManager().trace(f"Monitor update emitted via WebSocket: {monitor_name} - {monitor_data['events_processed']} events")
 
-                elif event_type == EventType.MONITOR:
-                    # Handle MONITOR events - could be displayed in a monitoring dashboard
-                    activity = payload.get("activity", "Unknown")
-                    process_name = payload.get("process_name", "Unknown")
+                    else:
+                        # Other system activity - generate notification
+                        notification_obj = {
+                            "id": f"notif-system-{int(datetime.now().timestamp() * 1000)}",
+                            "type": "system_activity",
+                            "severity": "Low",
+                            "title": "System Activity",
+                            "message": f"{event_detail}: {details.get('message', 'System event occurred')}",
+                            "timestamp": datetime.now().isoformat(),
+                            "data": details
+                        }
+                        socketio.emit('notification', notification_obj, namespace='/')
 
-                    # Optionally emit monitor events to frontend for real-time monitoring
-                    monitor_event_obj = {
-                        "provider": provider,
-                        "activity": activity,
-                        "process_name": process_name,
-                        "process_id": payload.get("process_id"),
-                        "timestamp": metadata.timestamp,
-                        "details": payload.get("details", {})
-                    }
+        # Run both listeners concurrently
+        async def run_listeners():
+            await asyncio.gather(
+                listen_alerts(),
+                listen_system_events()
+            )
 
-                    socketio.emit('monitor_event', monitor_event_obj, namespace='/')
-                    #LogManager().trace(f"Monitor event: {provider} - {activity} from {process_name}")
-
-        loop.run_until_complete(listen_alerts())
+        loop.run_until_complete(run_listeners())
 
     thread = threading.Thread(target=update_alerts, daemon=True)
     thread.start()
