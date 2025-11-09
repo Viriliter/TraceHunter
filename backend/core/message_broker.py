@@ -14,10 +14,20 @@ class MessageBroker:
         self.port = port
         self.redis = None
         self._event_loop: Optional[asyncio.AbstractEventLoop] = None
+        self._connection_pool = None
 
     async def _get_redis(self):
         if not self.redis:
-            self.redis = redis.Redis(host=self.host, port=self.port, decode_responses=True)
+            if not self._connection_pool:
+                self._connection_pool = redis.ConnectionPool(
+                    host=self.host,
+                    port=self.port,
+                    decode_responses=True,
+                    max_connections=10,
+                    socket_keepalive=True,
+                    socket_keepalive_options={},
+                )
+            self.redis = redis.Redis(connection_pool=self._connection_pool)
         return self.redis
 
     def set_event_loop(self, loop: asyncio.AbstractEventLoop):
@@ -107,7 +117,8 @@ class MessageBroker:
 
                 try:
                     # Get message with timeout so we can check stop_check periodically
-                    message = await asyncio.wait_for(pubsub.get_message(ignore_subscribe_messages=True), timeout=0.5)
+                    # Increased timeout to reduce CPU usage when idle (from 0.5 to 2.0 seconds)
+                    message = await asyncio.wait_for(pubsub.get_message(ignore_subscribe_messages=True), timeout=2.0)
 
                     if message is None:
                         # No message received, continue to next iteration (will check stop_check)
