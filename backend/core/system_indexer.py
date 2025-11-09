@@ -7,7 +7,7 @@ import json
 import threading
 import psutil
 from pathlib import Path
-from typing import Dict, List, Callable
+from typing import Dict, List, Callable, Optional
 from datetime import datetime
 
 from backend.utils.logging import LogManager
@@ -22,6 +22,8 @@ class SystemIndexer:
     __lock = threading.Lock()
 
     INDEX_FILE = "system_index.json"
+
+    PROVIDER_NAME = "SystemIndexer"
 
     # Critical Windows system paths to index
     SYSTEM_PATHS = [
@@ -50,6 +52,8 @@ class SystemIndexer:
         self._index_progress = 0.0
         self._current_operation = ""
         self._lock = threading.RLock()
+        self._message_broker = None  # Will be set by set_message_broker()
+        self._pending_notifications = []  # Queue for notifications before broker is ready
 
         # Callbacks for progress updates
         self._progress_callbacks: List[Callable[[float, str], None]] = []
@@ -58,6 +62,111 @@ class SystemIndexer:
     def get(cls) -> 'SystemIndexer':
         """Get singleton instance"""
         return cls()
+
+    def set_message_broker(self, broker):
+        """Set the message broker for sending notifications"""
+        self._message_broker = broker
+
+        # Process any pending notifications
+        self._process_pending_notifications()
+
+    def _send_notification(self, severity: str, title: str, message: str, data: dict = None):
+        """
+        Send a notification via MessageBroker to be displayed in the frontend
+
+        Args:
+            severity: Notification severity (Info, Warning, Error, Critical)
+            title: Notification title
+            message: Notification message
+            data: Additional data to include in notification
+        """
+        # If MessageBroker is not set yet, queue the notification for later
+        if not self._message_broker:
+            LogManager.get().debug(
+                f"MessageBroker not ready yet, queueing notification: [{severity}] {title}",
+                source="SystemIndexer"
+            )
+            self._pending_notifications.append({
+                "severity": severity,
+                "title": title,
+                "message": message,
+                "data": data
+            })
+            return
+
+        try:
+            from backend.core.channel import Channel
+            from backend.core.event import Event, EventType, Metadata, Payload
+
+            notification_payload = {
+                "type": self.PROVIDER_NAME,
+                "severity": severity,
+                "title": title,
+                "message": message,
+                "timestamp": datetime.now().isoformat(),
+            }
+
+            if data:
+                notification_payload["data"] = data
+
+            # Create metadata first
+            metadata = Metadata(
+                event_type=EventType.SYSTEM,
+                provider=self.PROVIDER_NAME,
+                timestamp=datetime.now().isoformat()
+            )
+
+            # Create event with metadata and payload
+            event = Event(
+                metadata=metadata,
+                payload=Payload(notification_payload)
+            )
+
+            # Use publish_sync since we're in a sync context
+            self._message_broker.publish_sync(Channel.SYSTEM, event)
+
+            LogManager.get().info(
+                f"Notification sent: [{severity}] {title}",
+                source="SystemIndexer"
+            )
+
+        except Exception as e:
+            LogManager.get().error(
+                f"Error sending notification: {e}",
+                source="SystemIndexer"
+            )
+
+    def _process_pending_notifications(self):
+        """Process and send any notifications that are pending"""
+        if not self._pending_notifications:
+            return
+
+        LogManager.get().info(
+            f"Processing {len(self._pending_notifications)} pending notification(s)",
+            source="SystemIndexer"
+        )
+
+        for notification in self._pending_notifications:
+            try:
+                self._send_notification(
+                    severity=notification["severity"],
+                    title=notification["title"],
+                    message=notification["message"],
+                    data=notification.get("data")
+                )
+            except Exception as e:
+                LogManager.get().error(
+                    f"Error processing pending notification: {e}",
+                    source="SystemIndexer"
+                )
+
+        # Clear the pending notifications queue
+        self._pending_notifications.clear()
+
+        LogManager.get().info(
+            "All pending notifications processed",
+            source="SystemIndexer"
+        )
 
     def add_progress_callback(self, callback: Callable[[float, str], None]):
         """Add a callback to be notified of progress updates"""
@@ -123,7 +232,7 @@ class SystemIndexer:
             return True
 
     def load_index(self) -> bool:
-        """Load existing index from file"""
+        """Load existing index from file and verify integrity"""
         try:
             with open(self.INDEX_FILE, 'r', encoding='utf-8') as f:
                 self._index_data = json.load(f)
@@ -132,6 +241,17 @@ class SystemIndexer:
                 f"Loaded system index from {self.INDEX_FILE}",
                 source="SystemIndexer"
             )
+
+            # Verify integrity of loaded index
+            integrity_valid = self.verify_index_integrity()
+
+            if not integrity_valid:
+                LogManager.get().warning(
+                    "Index integrity verification failed or not available. "
+                    "Consider re-indexing for security.",
+                    source="SystemIndexer"
+                )
+                # Continue using the index but warn user
 
             with self._lock:
                 self._indexing_complete = True
@@ -153,20 +273,125 @@ class SystemIndexer:
             return False
 
     def save_index(self) -> bool:
-        """Save index to file"""
+        """Save index to file with integrity hash"""
         try:
+            from backend.utils.utility import calculate_data_hash
+
+            # Create a copy of data without the hash field for initial save
+            data_to_save = self._index_data.copy()
+
+            # Remove existing index_hash if present (for re-indexing scenarios)
+            data_to_save.pop("index_hash", None)
+
+            # Convert to JSON string (deterministic ordering for consistent hashing)
+            json_string = json.dumps(data_to_save, indent=2, sort_keys=True)
+
+            # Calculate MD5 hash of the JSON content
+            index_hash = calculate_data_hash(json_string, algorithm="md5")
+
+            # Add hash to the data
+            data_to_save["index_hash"] = {
+                "algorithm": "md5",
+                "hash": index_hash,
+                "timestamp": datetime.now().isoformat()
+            }
+
+            # Write to file
             with open(self.INDEX_FILE, 'w', encoding='utf-8') as f:
-                json.dump(self._index_data, f, indent=2)
+                json.dump(data_to_save, f, indent=2)
 
             LogManager.get().info(
-                f"Saved system index to {self.INDEX_FILE}",
+                f"Saved system index to {self.INDEX_FILE} (MD5: {index_hash[:16]}...)",
                 source="SystemIndexer"
             )
+
+            # Update internal data with hash
+            self._index_data = data_to_save
+
             return True
 
         except Exception as e:
             LogManager.get().error(
                 f"Failed to save index: {e}",
+                source="SystemIndexer"
+            )
+            return False
+
+    def verify_index_integrity(self) -> bool:
+        """
+        Verify the integrity of the loaded index by checking its hash.
+
+        Returns:
+            True if hash is valid, False if invalid or missing
+        """
+        try:
+            from backend.utils.utility import calculate_data_hash
+
+            if not self._index_data:
+                LogManager.get().warning(
+                    "No index data loaded to verify",
+                    source="SystemIndexer"
+                )
+                return False
+
+            # Get stored hash
+            stored_hash_info = self._index_data.get("index_hash")
+            if not stored_hash_info:
+                LogManager.get().warning(
+                    "No integrity hash found in index file (older version?)",
+                    source="SystemIndexer"
+                )
+                return False
+
+            stored_hash = stored_hash_info.get("hash")
+            algorithm = stored_hash_info.get("algorithm", "md5")
+
+            if not stored_hash:
+                LogManager.get().warning(
+                    "Invalid hash format in index file",
+                    source="SystemIndexer"
+                )
+                return False
+
+            # Create copy without hash for verification
+            data_for_verification = self._index_data.copy()
+            data_for_verification.pop("index_hash", None)
+
+            # Calculate hash of current data
+            json_string = json.dumps(data_for_verification, indent=2, sort_keys=True)
+            calculated_hash = calculate_data_hash(json_string, algorithm=algorithm)
+
+            # Compare hashes
+            if calculated_hash == stored_hash:
+                LogManager.get().info(
+                    f"Index integrity verified ({algorithm.upper()}: {calculated_hash[:16]}...)",
+                    source="SystemIndexer"
+                )
+                return True
+            else:
+                LogManager.get().error(
+                    f"Index integrity check FAILED! File may have been tampered with.\n"
+                    f"  Expected: {stored_hash[:32]}...\n"
+                    f"  Calculated: {calculated_hash[:32]}...",
+                    source="SystemIndexer"
+                )
+
+                # Send notification about integrity failure
+                self._send_notification(
+                    severity="Error",
+                    title="Index Integrity Check Failed",
+                    message="The integrity check of the system index has failed. The index may have been tampered with.",
+                    data={
+                        "expected_hash": stored_hash,
+                        "calculated_hash": calculated_hash,
+                    }
+                )
+
+                return False
+
+        except Exception as e:
+            LogManager.get().error(
+                f"Error verifying index integrity: {e}",
                 source="SystemIndexer"
             )
             return False
@@ -348,7 +573,11 @@ class SystemIndexer:
     def _index_executables(self):
         """Index system executables in common locations"""
         try:
+            from backend.utils.utility import calculate_file_hashes, verify_file_signature
+
             executables = {}
+            total_scanned = 0
+            total_signed = 0
 
             for base_path in self.SYSTEM_PATHS:
                 if not os.path.exists(base_path):
@@ -366,22 +595,61 @@ class SystemIndexer:
 
                     for file in files:
                         if file.lower().endswith('.exe'):
+                            full_path = None  # Initialize to avoid reference error
                             try:
                                 full_path = os.path.join(root, file)
                                 stat_info = os.stat(full_path)
+                                total_scanned += 1
 
-                                executables[full_path] = {
+                                exe_info = {
                                     "name": file,
                                     "size": stat_info.st_size,
                                     "modified": stat_info.st_mtime,
+                                    "is_signed": False,
+                                    "signature_valid": False,
+                                    "signer": None,
                                 }
-                            except (PermissionError, OSError):
+
+                                # Check digital signature
+                                sig_info = verify_file_signature(full_path)
+                                exe_info["is_signed"] = sig_info.get("is_signed", False)
+                                exe_info["signature_valid"] = sig_info.get("is_valid", False)
+                                exe_info["signer"] = sig_info.get("signer")
+
+                                # Calculate hashes only for signed executables
+                                if exe_info["is_signed"]:
+                                    total_signed += 1
+
+                                    # Update progress for signed files
+                                    if total_signed % 50 == 0:
+                                        self._notify_progress(
+                                            80.0 + (10.0 * (total_signed / max(total_scanned, 1))),
+                                            f"Hashing signed executable: {file}"
+                                        )
+
+                                    # Calculate multiple hashes efficiently
+                                    hashes = calculate_file_hashes(full_path, algorithms=["md5", "sha1", "sha256"])
+                                    exe_info["hashes"] = hashes
+
+                                    LogManager.get().trace(
+                                        f"Indexed signed executable: {file} (SHA256: {hashes.get('sha256', 'N/A')[:16]}...)",
+                                        source="SystemIndexer"
+                                    )
+
+                                executables[full_path] = exe_info
+
+                            except (PermissionError, OSError) as e:
+                                if full_path:
+                                    LogManager.get().trace(
+                                        f"Cannot access {full_path}: {e}",
+                                        source="SystemIndexer"
+                                    )
                                 pass
 
             self._index_data["executables"] = executables
 
             LogManager.get().info(
-                f"Indexed {len(executables)} executables",
+                f"Indexed {len(executables)} executables ({total_signed} signed with hashes)",
                 source="SystemIndexer"
             )
 

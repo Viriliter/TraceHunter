@@ -4,9 +4,11 @@ from enum import Enum
 import time
 import functools
 from pathlib import Path
+from typing import Dict, Optional
 import psutil
 import subprocess
 import re
+import hashlib
 
 import pywintrace
 from etw import evntrace as et
@@ -163,3 +165,295 @@ def resolve_ppid(pid: int) -> Optional[int]:
         return process.ppid()
     except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
         return None
+
+
+def calculate_file_hash(file_path: str, algorithm: str = "sha256") -> Optional[str]:
+    """
+    Calculate hash of a file using specified algorithm.
+
+    Args:
+        file_path: Full path to the file
+        algorithm: Hash algorithm to use (md5, sha1, sha256, sha512)
+
+    Returns:
+        Hex string of the hash, or None if error occurs
+    """
+    try:
+        # Create hash object based on algorithm
+        if algorithm.lower() == "md5":
+            hasher = hashlib.md5()
+        elif algorithm.lower() == "sha1":
+            hasher = hashlib.sha1()
+        elif algorithm.lower() == "sha256":
+            hasher = hashlib.sha256()
+        elif algorithm.lower() == "sha512":
+            hasher = hashlib.sha512()
+        else:
+            from backend.utils.logging import LogManager
+            LogManager.get().error(
+                f"Unsupported hash algorithm: {algorithm}",
+                source="Utility"
+            )
+            return None
+
+        # Read file in chunks to handle large files efficiently
+        with open(file_path, 'rb') as f:
+            while chunk := f.read(8192):  # 8KB chunks
+                hasher.update(chunk)
+
+        return hasher.hexdigest()
+
+    except FileNotFoundError:
+        from backend.utils.logging import LogManager
+        LogManager.get().trace(
+            f"File not found for hashing: {file_path}",
+            source="Utility"
+        )
+        return None
+    except PermissionError:
+        from backend.utils.logging import LogManager
+        LogManager.get().trace(
+            f"Permission denied for hashing: {file_path}",
+            source="Utility"
+        )
+        return None
+    except Exception as e:
+        from backend.utils.logging import LogManager
+        LogManager.get().trace(
+            f"Error calculating hash for {file_path}: {e}",
+            source="Utility"
+        )
+        return None
+
+
+def calculate_file_hashes(file_path: str, algorithms: list = None) -> Dict[str, Optional[str]]:
+    """
+    Calculate multiple hashes for a file at once (more efficient than multiple calls).
+
+    Args:
+        file_path: Full path to the file
+        algorithms: List of algorithms to use (default: ["md5", "sha1", "sha256"])
+
+    Returns:
+        Dictionary mapping algorithm name to hash value
+    """
+    if algorithms is None:
+        algorithms = ["md5", "sha1", "sha256"]
+
+    try:
+        # Create all hash objects
+        hashers = {}
+        for algo in algorithms:
+            algo_lower = algo.lower()
+            if algo_lower == "md5":
+                hashers[algo_lower] = hashlib.md5()
+            elif algo_lower == "sha1":
+                hashers[algo_lower] = hashlib.sha1()
+            elif algo_lower == "sha256":
+                hashers[algo_lower] = hashlib.sha256()
+            elif algo_lower == "sha512":
+                hashers[algo_lower] = hashlib.sha512()
+
+        # Read file once and update all hashers
+        with open(file_path, 'rb') as f:
+            while chunk := f.read(8192):  # 8KB chunks
+                for hasher in hashers.values():
+                    hasher.update(chunk)
+
+        # Return all hashes
+        return {algo: hasher.hexdigest() for algo, hasher in hashers.items()}
+
+    except (FileNotFoundError, PermissionError) as e:
+        from backend.utils.logging import LogManager
+        LogManager.get().trace(
+            f"Error calculating hashes for {file_path}: {e}",
+            source="Utility"
+        )
+        return {algo: None for algo in algorithms}
+    except Exception as e:
+        from backend.utils.logging import LogManager
+        LogManager.get().trace(
+            f"Unexpected error calculating hashes for {file_path}: {e}",
+            source="Utility"
+        )
+        return {algo: None for algo in algorithms}
+
+
+def verify_file_signature(file_path: str) -> Dict[str, any]:
+    """
+    Verify digital signature of an executable file on Windows.
+
+    Args:
+        file_path: Full path to the executable
+
+    Returns:
+        Dictionary with signature information:
+        {
+            "is_signed": bool,
+            "is_valid": bool,
+            "signer": str or None,
+            "subject": str or None,
+            "issuer": str or None,
+            "error": str or None
+        }
+    """
+    result = {
+        "is_signed": False,
+        "is_valid": False,
+        "signer": None,
+        "subject": None,
+        "issuer": None,
+        "error": None
+    }
+
+    try:
+        # Use PowerShell to verify signature (most reliable on Windows)
+        ps_command = f'''
+        $sig = Get-AuthenticodeSignature -FilePath "{file_path}"
+        @{{
+            Status = $sig.Status.ToString()
+            SignerCertificate = if ($sig.SignerCertificate) {{
+                @{{
+                    Subject = $sig.SignerCertificate.Subject
+                    Issuer = $sig.SignerCertificate.Issuer
+                }}
+            }} else {{ $null }}
+        }} | ConvertTo-Json
+        '''
+
+        ps_result = subprocess.run(
+            ["powershell", "-Command", ps_command],
+            capture_output=True,
+            text=True,
+            timeout=5
+        )
+
+        if ps_result.returncode == 0:
+            import json
+            sig_info = json.loads(ps_result.stdout)
+
+            status = sig_info.get("Status", "")
+            result["is_signed"] = status != "NotSigned"
+            result["is_valid"] = status == "Valid"
+
+            if sig_info.get("SignerCertificate"):
+                cert = sig_info["SignerCertificate"]
+                result["subject"] = cert.get("Subject")
+                result["issuer"] = cert.get("Issuer")
+
+                # Extract signer name from subject (CN= field)
+                if result["subject"]:
+                    match = re.search(r'CN=([^,]+)', result["subject"])
+                    if match:
+                        result["signer"] = match.group(1)
+        else:
+            result["error"] = f"PowerShell error: {ps_result.stderr}"
+
+    except subprocess.TimeoutExpired:
+        result["error"] = "Signature verification timed out"
+    except Exception as e:
+        result["error"] = str(e)
+
+    return result
+
+
+def is_file_signed(file_path: str) -> bool:
+    """
+    Quick check if a file is digitally signed (Windows only).
+
+    Args:
+        file_path: Full path to the executable
+
+    Returns:
+        True if file is signed, False otherwise
+    """
+    sig_info = verify_file_signature(file_path)
+    return sig_info.get("is_signed", False)
+
+def calculate_data_hash(data: str, algorithm: str = "md5") -> str:
+    """
+    Calculate hash of a string data using specified algorithm.
+    Used primarily for configuration integrity checking.
+
+    Args:
+        data: String data to hash
+        algorithm: Hash algorithm to use (md5, sha1, sha256, sha512)
+
+    Returns:
+        Hex string of the hash
+
+    Raises:
+        ValueError: If unsupported algorithm is specified
+    """
+    # Create hash object based on algorithm
+    if algorithm.lower() == "md5":
+        hasher = hashlib.md5()
+    elif algorithm.lower() == "sha1":
+        hasher = hashlib.sha1()
+    elif algorithm.lower() == "sha256":
+        hasher = hashlib.sha256()
+    elif algorithm.lower() == "sha512":
+        hasher = hashlib.sha512()
+    else:
+        raise ValueError(f"Unsupported hash algorithm: {algorithm}")
+
+    hasher.update(data.encode('utf-8'))
+    return hasher.hexdigest()
+
+def copy_file_safe(source: Path, destination: Path, preserve_metadata: bool = True) -> bool:
+    """
+    Safely copy a file from source to destination with error handling and logging.
+
+    Args:
+        source: Source file path
+        destination: Destination file path
+        preserve_metadata: Whether to preserve file metadata (timestamps, etc.)
+
+    Returns:
+        True if successful, False otherwise
+    """
+    import shutil
+    from backend.utils.logging import LogManager
+
+    try:
+        # Convert to Path objects if strings
+        if isinstance(source, str):
+            source = Path(source)
+        if isinstance(destination, str):
+            destination = Path(destination)
+
+        # Check if source exists
+        if not source.exists():
+            LogManager.get().error(
+                f"Source file does not exist: {source}",
+                source="Utility"
+            )
+            return False
+
+        # Create destination directory if it doesn't exist
+        destination.parent.mkdir(parents=True, exist_ok=True)
+
+        # Copy file with or without metadata
+        if preserve_metadata:
+            shutil.copy2(source, destination)
+        else:
+            shutil.copy(source, destination)
+
+        LogManager.get().info(
+            f"Successfully copied file from {source} to {destination}",
+            source="Utility"
+        )
+        return True
+
+    except PermissionError as e:
+        LogManager.get().error(
+            f"Permission denied while copying {source} to {destination}: {e}",
+            source="Utility"
+        )
+        return False
+    except Exception as e:
+        LogManager.get().error(
+            f"Failed to copy file from {source} to {destination}: {e}",
+            source="Utility"
+        )
+        return False

@@ -2023,14 +2023,31 @@ class DetectionEngine(BaseTask):
         # Check multi-category requirement for high-impact alerts
         categories_hit = set(match.rule.category for match in process_node.matched_rules)
 
+        LogManager.get().trace(f"Evaluating thread... PID {process_node.pid} Score:{raw_score}", source=self.task_name)
+
         # Generate alert if threshold exceeded (using raw score)
         if raw_score >= self.thresholds['suspicion_score_alert_threshold']:
             # For critical/high severity, require multiple category hits
             if process_node.threat_level in ["Critical", "High"]:
                 if len(categories_hit) >= self.thresholds['multi_category_threshold']:
+                    LogManager.get().trace(f"Generating alert for PID {process_node.pid} ({process_node.name}) - hit multiple category", source=self.task_name)
+                    await self._generate_alert(process_node, raw_score, categories_hit)
+                else:
+                    LogManager.get().trace(
+                        f"No alert for PID {process_node.pid} ({process_node.name}) - "
+                        f"Insufficient category hits ({len(categories_hit)}) for high severity.",
+                        source=self.task_name
+                    )
                     await self._generate_alert(process_node, raw_score, categories_hit)
             else:
+                LogManager.get().trace(f"Generating alert for PID {process_node.pid} ({process_node.name})", source=self.task_name)
                 await self._generate_alert(process_node, raw_score, categories_hit)
+        else:
+            LogManager.get().trace(
+                f"No alert generated for PID {process_node.pid} ({process_node.name}) - "
+                f"Score {raw_score:.1f} below threshold.",
+                source=self.task_name
+            )
 
     def _compute_innocence_multiplier(self, process_node: ProcessNode, min_multiplier: float = 0.5) -> float:
         """
@@ -2138,9 +2155,10 @@ class DetectionEngine(BaseTask):
             involved_process_path=process_node.path,
             related_events=related_events
         )
+        LogManager.get().trace("Publishing alert.....", source=self.task_name)
 
-        # Publish alert to ALERT_RAW channel (AlertHandler will process and forward to frontend)
-        await self._broker.publish(Channel.ALERT_RAW, alert)
+        # Publish alert to DETECTION_ENGINE channel (AlertHandler will process and forward to frontend)
+        await self._broker.publish(Channel.DETECTION_ENGINE, alert)
 
         LogManager.get().critical(
             f"ALERT GENERATED: {process_node.threat_level} severity - {description}",

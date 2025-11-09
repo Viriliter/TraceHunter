@@ -794,6 +794,106 @@ def browse_directory():
             "error": str(e)
         }), 500
 
+@main_bp.route("/api/whitelist/process", methods=["POST"])
+def add_process_to_whitelist():
+    """Add a process to whitelist with hash calculation"""
+    try:
+        from flask import request
+        data = request.get_json()
+
+        if not data:
+            return jsonify({
+                "success": False,
+                "error": "No data provided"
+            }), 400
+
+        process_path = data.get('path', '')
+        if not process_path:
+            return jsonify({
+                "success": False,
+                "error": "Process path is required"
+            }), 400
+
+        # Extract process name from path
+        process_name = os.path.basename(process_path)
+
+        # Use ConfigurationManager to add process with hash
+        config = ConfigurationManager.get()
+        success = config.add_process_to_whitelist(process_name, process_path, save=True)
+
+        if success:
+            # Get the added process details
+            processes = config.get_whitelisted_processes_details()
+            added_process = None
+            for proc in processes:
+                if proc.get("name") == process_name:
+                    added_process = proc
+                    break
+
+            return jsonify({
+                "success": True,
+                "message": f"Process {process_name} added to whitelist with MD5 hash",
+                "process": added_process
+            })
+        else:
+            return jsonify({
+                "success": False,
+                "error": "Failed to add process to whitelist"
+            }), 500
+
+    except Exception as e:
+        LogManager().error(f"Error adding process to whitelist: {e}")
+        import traceback
+        LogManager().error(f"Traceback: {traceback.format_exc()}")
+        return jsonify({
+            "success": False,
+            "error": str(e)
+        }), 500
+
+@main_bp.route("/api/whitelist/process/<process_name>", methods=["DELETE"])
+def remove_process_from_whitelist(process_name):
+    """Remove a process from whitelist"""
+    try:
+        config = ConfigurationManager.get()
+        success = config.remove_process_from_whitelist(process_name, save=True)
+
+        if success:
+            return jsonify({
+                "success": True,
+                "message": f"Process {process_name} removed from whitelist"
+            })
+        else:
+            return jsonify({
+                "success": False,
+                "error": "Process not found in whitelist"
+            }), 404
+
+    except Exception as e:
+        LogManager().error(f"Error removing process from whitelist: {e}")
+        return jsonify({
+            "success": False,
+            "error": str(e)
+        }), 500
+
+@main_bp.route("/api/whitelist/processes", methods=["GET"])
+def get_whitelisted_processes():
+    """Get all whitelisted processes with details"""
+    try:
+        config = ConfigurationManager.get()
+        processes = config.get_whitelisted_processes_details()
+
+        return jsonify({
+            "success": True,
+            "processes": processes
+        })
+
+    except Exception as e:
+        LogManager().error(f"Error fetching whitelisted processes: {e}")
+        return jsonify({
+            "success": False,
+            "error": str(e)
+        }), 500
+
 def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
     """Register blueprint and start listening to Redis alerts"""
     app.register_blueprint(main_bp)
@@ -876,7 +976,25 @@ def register_routes(app: Flask, broker: MessageBroker, socketio: SocketIO):
                 metadata = event.metadata
 
                 if event_type == EventType.SYSTEM:
-                    # Handle SYSTEM events (performance metrics, monitor status)
+                    # Check if this is a SystemIndexer notification
+                    notification_type = payload.get("type", "")
+
+                    if notification_type == SystemIndexer.PROVIDER_NAME:
+                        # SystemIndexer notification - send directly to frontend
+                        notification_obj = {
+                            "id": f"notif-indexer-{int(datetime.now().timestamp() * 1000)}",
+                            "type": notification_type,
+                            "severity": payload.get("severity", "Info"),
+                            "title": payload.get("title", "System Indexer"),
+                            "message": payload.get("message", "System indexer notification"),
+                            "timestamp": payload.get("timestamp", datetime.now().isoformat()),
+                            "data": payload.get("data", {})
+                        }
+                        socketio.emit('notification', notification_obj, namespace='/')
+                        LogManager().info(f"SystemIndexer notification sent: [{notification_obj['severity']}] {notification_obj['title']}")
+                        continue
+
+                    # Handle other SYSTEM events (performance metrics, monitor status)
                     event_detail = payload.get("event_type_detail") or payload.get("event_detail", "")
                     details = payload.get("details", {})
 

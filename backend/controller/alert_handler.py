@@ -99,7 +99,7 @@ class AlertHandler(BaseTask):
         self._orchestrator = ResponseOrchestrator()
 
         # Listen to ALERT_RAW channel for raw alerts from DetectionEngine
-        async for event in self._broker.subscribe(Channel.ALERT_RAW, stop_check=self.is_stopped):
+        async for event in self._broker.subscribe(Channel.DETECTION_ENGINE, stop_check=self.is_stopped):
             if not self.should_continue():
                 break
 

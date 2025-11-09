@@ -1,17 +1,23 @@
 import threading
 import os
+import sys
 from typing import Any, Optional, Dict
 from pathlib import Path
 
 import yaml
+from backend.utils.utility import calculate_data_hash, copy_file_safe
 
 class ConfigurationManager:
     """
     Thread-safe Singleton Configuration Manager.
     Loads configuration from YAML file and provides runtime access/updates.
+    Includes integrity checking via hash validation.
     """
     __instance: Optional['ConfigurationManager'] = None
     __lock = threading.Lock()
+
+    DEFAULT_CONFIG_PATH = Path("default-config.yaml")
+    CONFIG_PATH = Path("config.yaml")
 
     def __new__(cls):
         if cls.__instance is None:
@@ -29,6 +35,7 @@ class ConfigurationManager:
         self._config_lock = threading.RLock()
         self._config: Dict[str, Any] = {}
         self._config_file_path: Optional[Path] = None
+        self._using_default_config = False
         self._load_configuration()
 
     @classmethod
@@ -40,47 +47,142 @@ class ConfigurationManager:
         """
         return cls()
 
-    def _load_configuration(self):
-        """Load configuration from YAML file"""
-        # Try to find config.yaml in project root
-        possible_paths = [
-            Path("config.yaml"),
-            Path(__file__).parent.parent.parent / "config.yaml",
-            Path.cwd() / "config.yaml"
-        ]
+    def _calculate_config_hash(self, config_dict: Dict[str, Any]) -> str:
+        """
+        Calculate MD5 hash of configuration data (excluding hash field).
 
-        config_path = None
-        for path in possible_paths:
-            if path.exists():
-                config_path = path
-                break
+        Args:
+            config_dict: Configuration dictionary
 
-        if config_path is None:
-            from backend.utils.logging import LogManager
-            LogManager.get().warning(
-                "Configuration file not found. Using default settings.",
-                source="ConfigurationManager"
-            )
-            self._load_defaults()
-            return
+        Returns:
+            Hex string of MD5 hash
+        """
+        # Remove hash field if present
+        config_copy = config_dict.copy()
+        config_copy.pop("config_hash", None)
 
-        try:
-            with open(config_path, 'r', encoding='utf-8') as f:
-                self._config = yaml.safe_load(f) or {}
-            self._config_file_path = config_path
+        # Convert to JSON string with deterministic ordering
+        import json
+        json_string = json.dumps(config_copy, sort_keys=True)
 
+        # Calculate MD5 using utility function
+        return calculate_data_hash(json_string, algorithm="md5")
+
+    def _verify_config_integrity(self, config_dict: Dict[str, Any]) -> bool:
+        """
+        Verify integrity of configuration by checking hash.
+
+        Args:
+            config_dict: Configuration dictionary to verify
+
+        Returns:
+            True if valid or no hash present, False if hash mismatch
+        """
+        stored_hash_info = config_dict.get("config_hash")
+        if not stored_hash_info:
+            # No hash present - consider valid (backward compatibility)
+            return True
+
+        stored_hash = stored_hash_info.get("hash")
+        if not stored_hash:
+            return True
+
+        # Calculate current hash
+        calculated_hash = self._calculate_config_hash(config_dict)
+
+        if calculated_hash == stored_hash:
             from backend.utils.logging import LogManager
             LogManager.get().info(
-                f"Configuration loaded from: {config_path}",
+                f"Configuration integrity verified (MD5: {calculated_hash[:16]}...)",
                 source="ConfigurationManager"
             )
-        except Exception as e:
+            return True
+        else:
             from backend.utils.logging import LogManager
             LogManager.get().error(
-                f"Failed to load configuration: {e}. Using defaults.",
+                f"Configuration integrity check FAILED!\n"
+                f"  Expected: {stored_hash[:32]}...\n"
+                f"  Calculated: {calculated_hash[:32]}...",
                 source="ConfigurationManager"
             )
-            self._load_defaults()
+            return False
+
+    def _load_configuration(self):
+        """Load configuration from YAML file with integrity validation"""
+        from backend.utils.logging import LogManager
+
+        # If config.yaml doesn't exist but default-config.yaml does, create a copy
+        if not self.CONFIG_PATH.exists() and self.DEFAULT_CONFIG_PATH.exists():
+            if not copy_file_safe(self.DEFAULT_CONFIG_PATH, self.CONFIG_PATH):
+                LogManager.get().warning(
+                    f"Failed to create {self.CONFIG_PATH} from default config, will use default in memory",
+                    source="ConfigurationManager"
+                )
+
+        # Try to load config.yaml first
+        if self.CONFIG_PATH.exists():
+            try:
+                with open(self.CONFIG_PATH, 'r', encoding='utf-8') as f:
+                    config = yaml.safe_load(f) or {}
+
+                # Verify integrity
+                if self._verify_config_integrity(config):
+                    self._config = config
+                    self._config_file_path = self.CONFIG_PATH
+                    LogManager.get().info(
+                        f"Configuration loaded from: {self.CONFIG_PATH}",
+                        source="ConfigurationManager"
+                    )
+                    return
+                else:
+                    LogManager.get().warning(
+                        f"Configuration file {self.CONFIG_PATH} failed integrity check. "
+                        f"Falling back to default configuration.",
+                        source="ConfigurationManager"
+                    )
+            except Exception as e:
+                LogManager.get().error(
+                    f"Failed to load configuration from {self.CONFIG_PATH}: {e}. "
+                    f"Falling back to default.",
+                    source="ConfigurationManager"
+                )
+
+        # Load default configuration
+        if self.DEFAULT_CONFIG_PATH.exists():
+            try:
+                with open(self.DEFAULT_CONFIG_PATH, 'r', encoding='utf-8') as f:
+                    config = yaml.safe_load(f) or {}
+
+                # Verify default config integrity
+                if self._verify_config_integrity(config):
+                    self._config = config
+                    self._config_file_path = self.CONFIG_PATH  # Save to config.yaml
+                    self._using_default_config = True
+                    LogManager.get().warning(
+                        f"Using default configuration from: {self.DEFAULT_CONFIG_PATH}",
+                        source="ConfigurationManager"
+                    )
+                    return
+                else:
+                    LogManager.get().critical(
+                        f"Default configuration file {self.DEFAULT_CONFIG_PATH} failed integrity check! "
+                        f"This is a critical security issue. Exiting application.",
+                        source="ConfigurationManager"
+                    )
+                    sys.exit(1)
+            except Exception as e:
+                LogManager.get().critical(
+                    f"Failed to load default configuration: {e}. Cannot continue. Exiting.",
+                    source="ConfigurationManager"
+                )
+                sys.exit(1)
+        else:
+            LogManager.get().critical(
+                f"Default configuration file not found at {self.DEFAULT_CONFIG_PATH}. "
+                f"Cannot continue. Exiting.",
+                source="ConfigurationManager"
+            )
+            sys.exit(1)
 
     def _load_defaults(self):
         """Load default configuration when file is not available"""
@@ -102,7 +204,7 @@ class ConfigurationManager:
             },
             "tasks": {},
             "whitelist": {
-                "processes": ["pycharm64.exe"],
+                "processes": [],
                 "directories": [
                     "C:\\Users\\MSI\\AppData\\",
                     "C:\\Program Files\\WindowsApps\\",
@@ -113,7 +215,7 @@ class ConfigurationManager:
         }
 
     def save_configuration(self) -> bool:
-        """Save current configuration to file"""
+        """Save current configuration to file with integrity hash"""
         if self._config_file_path is None:
             from backend.utils.logging import LogManager
             LogManager.get().warning(
@@ -124,12 +226,31 @@ class ConfigurationManager:
 
         try:
             with self._config_lock:
+                # Create copy and remove old hash
+                config_to_save = self._config.copy()
+                config_to_save.pop("config_hash", None)
+
+                # Calculate hash
+                config_hash = self._calculate_config_hash(config_to_save)
+
+                # Add hash to config
+                from datetime import datetime
+                config_to_save["config_hash"] = {
+                    "algorithm": "md5",
+                    "hash": config_hash,
+                    "timestamp": datetime.now().isoformat()
+                }
+
+                # Save to file
                 with open(self._config_file_path, 'w', encoding='utf-8') as f:
-                    yaml.safe_dump(self._config, f, default_flow_style=False, sort_keys=False)
+                    yaml.safe_dump(config_to_save, f, default_flow_style=False, sort_keys=False)
+
+                # Update internal config with hash
+                self._config = config_to_save
 
                 from backend.utils.logging import LogManager
                 LogManager.get().info(
-                    f"Configuration saved to: {self._config_file_path}",
+                    f"Configuration saved to: {self._config_file_path} (MD5: {config_hash[:16]}...)",
                     source="ConfigurationManager"
                 )
                 return True
@@ -311,6 +432,199 @@ class ConfigurationManager:
     def WHITE_LIST_DIRS(self) -> list[str]:
         """Get whitelisted directories"""
         return self.get_value("whitelist.directories", [])
+
+    def add_process_to_whitelist(self, process_name: str, process_path: str, save: bool = True) -> bool:
+        """
+        Add a process to whitelist with its executable hash.
+
+        Args:
+            process_name: Name of the process (e.g., "notepad.exe")
+            process_path: Full path to the executable
+            save: Whether to save configuration immediately
+
+        Returns:
+            True if successful, False otherwise
+        """
+        from backend.utils.utility import calculate_file_hashes, verify_file_signature
+        from backend.utils.logging import LogManager
+
+        try:
+            # Calculate hash of the executable (using MD5)
+            hashes = calculate_file_hashes(process_path, algorithms=["md5"])
+            if not hashes or not hashes.get("md5"):
+                LogManager.get().error(
+                    f"Failed to calculate hash for {process_path}",
+                    source="ConfigurationManager"
+                )
+                return False
+
+            # Get signature info
+            sig_info = verify_file_signature(process_path)
+
+            # Get current whitelist
+            with self._config_lock:
+                if "whitelist" not in self._config:
+                    self._config["whitelist"] = {}
+                if "processes" not in self._config["whitelist"] or self._config["whitelist"]["processes"] is None:
+                    self._config["whitelist"]["processes"] = []
+
+                processes = self._config["whitelist"]["processes"]
+
+                # Check if already exists
+                for proc in processes:
+                    if isinstance(proc, dict) and proc.get("name") == process_name:
+                        LogManager.get().warning(
+                            f"Process {process_name} already in whitelist. Updating entry.",
+                            source="ConfigurationManager"
+                        )
+                        processes.remove(proc)
+                        break
+
+                # Add new entry with hash
+                process_entry = {
+                    "name": process_name,
+                    "path": process_path,
+                    "md5": hashes["md5"],
+                    "is_signed": sig_info.get("is_signed", False),
+                    "signer": sig_info.get("signer"),
+                    "added_at": None
+                }
+
+                # Add timestamp
+                from datetime import datetime
+                process_entry["added_at"] = datetime.now().isoformat()
+
+                processes.append(process_entry)
+
+                LogManager.get().info(
+                    f"Added {process_name} to whitelist (MD5: {hashes['md5'][:16]}...)",
+                    source="ConfigurationManager"
+                )
+
+                if save:
+                    return self.save_configuration()
+                return True
+
+        except Exception as e:
+            from backend.utils.logging import LogManager
+            LogManager.get().error(
+                f"Failed to add process to whitelist: {e}",
+                source="ConfigurationManager"
+            )
+            return False
+
+    def remove_process_from_whitelist(self, process_name: str, save: bool = True) -> bool:
+        """
+        Remove a process from whitelist.
+
+        Args:
+            process_name: Name of the process to remove
+            save: Whether to save configuration immediately
+
+        Returns:
+            True if successful, False otherwise
+        """
+        try:
+            with self._config_lock:
+                processes = self._config.get("whitelist", {}).get("processes", [])
+
+                # Find and remove
+                for proc in processes:
+                    proc_name = proc if isinstance(proc, str) else proc.get("name")
+                    if proc_name == process_name:
+                        processes.remove(proc)
+
+                        from backend.utils.logging import LogManager
+                        LogManager.get().info(
+                            f"Removed {process_name} from whitelist",
+                            source="ConfigurationManager"
+                        )
+
+                        if save:
+                            return self.save_configuration()
+                        return True
+
+                # Not found
+                from backend.utils.logging import LogManager
+                LogManager.get().warning(
+                    f"Process {process_name} not found in whitelist",
+                    source="ConfigurationManager"
+                )
+                return False
+
+        except Exception as e:
+            from backend.utils.logging import LogManager
+            LogManager.get().error(
+                f"Failed to remove process from whitelist: {e}",
+                source="ConfigurationManager"
+            )
+            return False
+
+    def is_process_whitelisted(self, process_name: str, process_path: Optional[str] = None) -> bool:
+        """
+        Check if a process is whitelisted and optionally verify its hash.
+
+        Args:
+            process_name: Name of the process
+            process_path: Optional path to verify hash
+
+        Returns:
+            True if whitelisted (and hash matches if path provided)
+        """
+        from backend.utils.utility import calculate_file_hash
+        from backend.utils.logging import LogManager
+
+        processes = self.get_value("whitelist.processes", [])
+
+        for proc in processes:
+            # Handle both old format (string) and new format (dict with hash)
+            if isinstance(proc, str):
+                if proc.lower() == process_name.lower():
+                    return True
+            elif isinstance(proc, dict):
+                if proc.get("name", "").lower() == process_name.lower():
+                    # If path provided, verify hash
+                    if process_path and proc.get("md5"):
+                        calculated_hash = calculate_file_hash(process_path, "md5")
+                        if calculated_hash != proc.get("md5"):
+                            LogManager.get().warning(
+                                f"Hash mismatch for whitelisted process {process_name}!\n"
+                                f"  Expected: {proc.get('md5')[:32]}...\n"
+                                f"  Calculated: {calculated_hash[:32] if calculated_hash else 'N/A'}...",
+                                source="ConfigurationManager"
+                            )
+                            return False
+                    return True
+
+        return False
+
+    def get_whitelisted_processes_details(self) -> list:
+        """
+        Get detailed information about all whitelisted processes.
+
+        Returns:
+            List of process details (dict format)
+        """
+        processes = self.get_value("whitelist.processes", [])
+
+        result = []
+        for proc in processes:
+            if isinstance(proc, str):
+                # Old format - just name
+                result.append({"name": proc, "has_hash": False})
+            elif isinstance(proc, dict):
+                # New format - with hash
+                result.append({
+                    "name": proc.get("name"),
+                    "path": proc.get("path"),
+                    "md5": proc.get("md5"),
+                    "is_signed": proc.get("is_signed", False),
+                    "signer": proc.get("signer"),
+                    "added_at": proc.get("added_at"),
+                    "has_hash": bool(proc.get("md5"))
+                })
+
+        return result
 
     # Detection Settings
     def get_entropy_threshold(self) -> float:

@@ -251,6 +251,36 @@ export class SettingsComponent implements OnInit, OnDestroy {
     return this.config.whitelist?.directories || [];
   }
 
+  // Helper methods to handle both old format (string) and new format (object)
+  getProcessPath(process: any): string {
+    if (typeof process === 'string') {
+      return process; // Old format
+    }
+    return process?.path || ''; // New format
+  }
+
+  getProcessName(process: any): string {
+    if (typeof process === 'string') {
+      // Extract name from path for old format
+      return process.split('\\').pop() || process;
+    }
+    return process?.name || ''; // New format
+  }
+
+  getProcessDisplayText(process: any): string {
+    if (typeof process === 'string') {
+      return process; // Old format
+    }
+    // New format - show detailed info
+    const parts = [];
+    if (process?.name) parts.push(`Name: ${process.name}`);
+    if (process?.path) parts.push(`Path: ${process.path}`);
+    if (process?.md5) parts.push(`MD5: ${process.md5}`);
+    if (process?.is_signed !== undefined) parts.push(`Signed: ${process.is_signed ? 'Yes' : 'No'}`);
+    if (process?.signer) parts.push(`Signer: ${process.signer}`);
+    return parts.join('\n');
+  }
+
   // Path validation
   validatePath(path: string, type: 'process' | 'directory' | 'file'): void {
     if (!path || !path.trim()) return;
@@ -410,13 +440,26 @@ export class SettingsComponent implements OnInit, OnDestroy {
     }
 
     if (this.browserType === 'process') {
-      if (!this.config.whitelist.processes) {
-        this.config.whitelist.processes = [];
-      }
-      if (!this.config.whitelist.processes.includes(path)) {
-        this.config.whitelist.processes.push(path);
-        this.validatePath(path, 'process');
-      }
+      // Use new API endpoint to add process with MD5 hash
+      this.validationService.addProcessToWhitelist(path).subscribe({
+        next: (result) => {
+          if (result.success) {
+            console.log('Process added with MD5 hash:', result.process?.md5);
+            this.saveMessage = `Process added successfully with MD5 hash`;
+            this.saveError = '';
+            // Reload configuration to get updated whitelist
+            this.loadSettings();
+          } else {
+            this.saveError = result.error || 'Failed to add process to whitelist';
+            this.saveMessage = '';
+          }
+        },
+        error: (err) => {
+          console.error('Error adding process to whitelist:', err);
+          this.saveError = 'Failed to add process to whitelist';
+          this.saveMessage = '';
+        }
+      });
     } else {
       if (!this.config.whitelist.directories) {
         this.config.whitelist.directories = [];
@@ -533,13 +576,29 @@ export class SettingsComponent implements OnInit, OnDestroy {
     }
   }
 
-  removeWhitelistProcess(path: string): void {
+  removeWhitelistProcess(processName: string): void {
     if (!this.config.whitelist?.processes) return;
-    const idx = this.config.whitelist.processes.indexOf(path);
-    if (idx >= 0) {
-      this.config.whitelist.processes.splice(idx, 1);
-      this.validateAllWhitelistPaths();
-    }
+
+    // Use the API endpoint to remove process by name
+    this.validationService.removeProcessFromWhitelist(processName).subscribe({
+      next: (result) => {
+        if (result.success) {
+          console.log('Process removed:', processName);
+          this.saveMessage = 'Process removed successfully';
+          this.saveError = '';
+          // Reload configuration to get updated whitelist
+          this.loadSettings();
+        } else {
+          this.saveError = result.error || 'Failed to remove process';
+          this.saveMessage = '';
+        }
+      },
+      error: (err) => {
+        console.error('Error removing process:', err);
+        this.saveError = 'Failed to remove process from whitelist';
+        this.saveMessage = '';
+      }
+    });
   }
 
   removeWhitelistDirectory(path: string): void {
@@ -587,14 +646,27 @@ export class SettingsComponent implements OnInit, OnDestroy {
 
     // Try to obtain an absolute path (available in Electron via file.path). If unavailable, fall back.
     if (file.path) {
-      if (!this.config.whitelist) this.config.whitelist = { processes: [], directories: [] };
-      if (!this.config.whitelist.processes) this.config.whitelist.processes = [];
       const path = file.path as string;
-      if (!this.config.whitelist.processes.includes(path)) {
-        this.config.whitelist.processes.push(path);
-        this.validatePath(path, 'process');
-      }
-      this.saveError = '';
+      // Use new API endpoint to add process with MD5 hash
+      this.validationService.addProcessToWhitelist(path).subscribe({
+        next: (result) => {
+          if (result.success) {
+            console.log('Process added with MD5 hash:', result.process?.md5);
+            this.saveMessage = `Process added successfully with MD5 hash`;
+            this.saveError = '';
+            // Reload configuration to get updated whitelist
+            this.loadSettings();
+          } else {
+            this.saveError = result.error || 'Failed to add process to whitelist';
+            this.saveMessage = '';
+          }
+        },
+        error: (err) => {
+          console.error('Error adding process to whitelist:', err);
+          this.saveError = 'Failed to add process to whitelist';
+          this.saveMessage = '';
+        }
+      });
     } else {
       // Browser doesn't expose an absolute path; fall back to custom browser
       this.saveMessage = 'Using built-in file browser (native picker not supported in this browser)...';
@@ -677,4 +749,3 @@ export class SettingsComponent implements OnInit, OnDestroy {
     input.value = '';
   }
 }
-

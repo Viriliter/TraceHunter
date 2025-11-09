@@ -27,20 +27,20 @@ class MonitorHandler(BaseTask):
             payload = event.get_payload()
 
             # Handle MONITOR events (just log, DetectionEngine does analysis)
-            if event_type == EventType.MONITOR:
-                await self._handle_monitor_event(event)
+            #if event_type == EventType.MONITOR:
+            #    await self._handle_monitor_event(event)
 
             # Handle ALERT events (from DetectionEngine)
-            elif event_type == EventType.ALERT:
-                await self._handle_alert_event(event)
+            #elif event_type == EventType.ALERT:
+            #    await self._handle_alert_event(event)
 
             # Handle SYSTEM events
-            elif event_type == EventType.SYSTEM:
-                await self._handle_system_event(event)
+            #elif event_type == EventType.SYSTEM:
+            #    await self._handle_system_event(event)
 
             # Handle USER events
-            elif event_type == EventType.USER:
-                await self._handle_user_event(event)
+            #elif event_type == EventType.USER:
+            #    await self._handle_user_event(event)
 
     async def cleanup(self) -> None:
         pass

@@ -1,13 +1,17 @@
-import { Injectable } from '@angular/core';
+import { Injectable, OnDestroy } from '@angular/core';
 import { io, Socket } from 'socket.io-client';
-import { Observable, Subject, BehaviorSubject } from 'rxjs';
+import { Observable, Subject, BehaviorSubject, interval, Subscription } from 'rxjs';
 
 @Injectable({
   providedIn: 'root'
 })
-export class WebsocketService {
-  private socket: Socket;
+export class WebsocketService implements OnDestroy {
+  private socket!: Socket;
   private connectionStatus$ = new BehaviorSubject<boolean>(false);
+  private reconnectAttempts = 0;
+  private maxReconnectAttempts = 20;
+  private reconnectInterval$: Subscription | null = null;
+  private isManuallyDisconnected = false;
 
   // Subjects for different event types
   private newAlert$ = new Subject<any>();
@@ -19,15 +23,53 @@ export class WebsocketService {
   private indexingProgress$ = new Subject<any>();
 
   constructor() {
+    this.initializeConnection();
+  }
+
+  private initializeConnection(): void {
+    console.log('🔌 Initializing WebSocket connection...');
+
     // Connect to Flask-SocketIO backend
     this.socket = io('http://localhost:4100', {
       transports: ['websocket', 'polling'],
       reconnection: true,
       reconnectionDelay: 1000,
-      reconnectionAttempts: 10
+      reconnectionAttempts: 10,
+      autoConnect: true,
+      timeout: 5000
     });
 
     this.setupEventListeners();
+    this.startConnectionMonitoring();
+  }
+
+  private startConnectionMonitoring(): void {
+    // Check connection every 5 seconds if disconnected
+    this.reconnectInterval$ = interval(5000).subscribe(() => {
+      if (!this.isConnected() && !this.isManuallyDisconnected) {
+        this.reconnectAttempts++;
+
+        if (this.reconnectAttempts <= this.maxReconnectAttempts) {
+          console.log(`🔄 Attempting to reconnect... (Attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts})`);
+          this.attemptReconnect();
+        } else {
+          console.log('❌ Max reconnection attempts reached. Please check if the server is running.');
+        }
+      } else if (this.isConnected()) {
+        // Reset attempts counter when connected
+        this.reconnectAttempts = 0;
+      }
+    });
+  }
+
+  private attemptReconnect(): void {
+    try {
+      if (!this.socket.connected) {
+        this.socket.connect();
+      }
+    } catch (error) {
+      console.error('Error during reconnection attempt:', error);
+    }
   }
 
   private setupEventListeners(): void {
@@ -35,13 +77,38 @@ export class WebsocketService {
     this.socket.on('connect', () => {
       console.log('✅ WebSocket connected');
       this.connectionStatus$.next(true);
+      this.reconnectAttempts = 0;
 
       // Request initial data when connected
       this.socket.emit('request_initial_data');
     });
 
-    this.socket.on('disconnect', () => {
-      console.log('❌ WebSocket disconnected');
+    this.socket.on('disconnect', (reason: string) => {
+      console.log('❌ WebSocket disconnected. Reason:', reason);
+      this.connectionStatus$.next(false);
+
+      // If disconnected by server or transport close, attempt reconnection
+      if (reason === 'io server disconnect' || reason === 'transport close') {
+        console.log('🔄 Server disconnected. Will attempt to reconnect...');
+      }
+    });
+
+    this.socket.on('connect_error', (error: any) => {
+      console.error('❌ WebSocket connection error:', error.message);
+      this.connectionStatus$.next(false);
+    });
+
+    this.socket.on('reconnect_attempt', (attemptNumber: number) => {
+      console.log(`🔄 Reconnection attempt ${attemptNumber}...`);
+    });
+
+    this.socket.on('reconnect', (attemptNumber: number) => {
+      console.log(`✅ Reconnected after ${attemptNumber} attempts`);
+      this.connectionStatus$.next(true);
+    });
+
+    this.socket.on('reconnect_failed', () => {
+      console.error('❌ Reconnection failed after all attempts');
       this.connectionStatus$.next(false);
     });
 
@@ -87,10 +154,6 @@ export class WebsocketService {
     this.socket.on('error', (error: any) => {
       console.error('WebSocket error:', error);
     });
-
-    this.socket.on('connect_error', (error: any) => {
-      console.error('WebSocket connection error:', error);
-    });
   }
 
   // Observable streams
@@ -128,25 +191,75 @@ export class WebsocketService {
 
   // Methods to emit events
   requestInitialData(): void {
-    this.socket.emit('request_initial_data');
+    if (this.isConnected()) {
+      this.socket.emit('request_initial_data');
+    } else {
+      console.warn('Cannot request initial data: WebSocket not connected');
+    }
   }
 
   // Disconnect
   disconnect(): void {
     if (this.socket) {
+      this.isManuallyDisconnected = true;
       this.socket.disconnect();
+
+      // Stop reconnection monitoring
+      if (this.reconnectInterval$) {
+        this.reconnectInterval$.unsubscribe();
+        this.reconnectInterval$ = null;
+      }
     }
   }
 
   // Reconnect
   reconnect(): void {
+    console.log('🔄 Manual reconnection requested...');
+    this.isManuallyDisconnected = false;
+    this.reconnectAttempts = 0;
+
     if (this.socket) {
-      this.socket.connect();
+      if (!this.socket.connected) {
+        this.socket.connect();
+      }
+    } else {
+      // Reinitialize if socket is null
+      this.initializeConnection();
+    }
+
+    // Restart connection monitoring if not running
+    if (!this.reconnectInterval$) {
+      this.startConnectionMonitoring();
     }
   }
 
   // Check connection status
   isConnected(): boolean {
     return this.socket && this.socket.connected;
+  }
+
+  // Get current reconnection status
+  getReconnectionStatus(): { attempts: number; maxAttempts: number; canRetry: boolean } {
+    return {
+      attempts: this.reconnectAttempts,
+      maxAttempts: this.maxReconnectAttempts,
+      canRetry: this.reconnectAttempts < this.maxReconnectAttempts
+    };
+  }
+
+  // Reset reconnection attempts (useful when user manually triggers reconnect)
+  resetReconnectionAttempts(): void {
+    this.reconnectAttempts = 0;
+    console.log('🔄 Reconnection attempts counter reset');
+  }
+
+  // Clean up on service destroy
+  ngOnDestroy(): void {
+    if (this.reconnectInterval$) {
+      this.reconnectInterval$.unsubscribe();
+    }
+    if (this.socket) {
+      this.socket.disconnect();
+    }
   }
 }

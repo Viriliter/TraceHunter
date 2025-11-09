@@ -1,4 +1,3 @@
-# .gitignore örneği
 __pycache__/
 *.pyc
 *.pyo
@@ -17,3 +16,7 @@ logs/
 /frontend/dist
 /frontend/.angular
 frontend/package-lock.json
+/system_index.json
+config.yaml
+/*.md
+!README.md

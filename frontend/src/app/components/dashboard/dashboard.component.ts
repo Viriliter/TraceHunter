@@ -19,6 +19,8 @@ export class DashboardComponent implements OnInit, OnDestroy {
   recentAlerts: Alert[] = [];
   performance?: SystemPerformance;
   isSystemActive = false;
+  isReconnecting = false;
+  reconnectionStatus = { attempts: 0, maxAttempts: 20, canRetry: true };
   private subscriptions: Subscription[] = [];
 
   constructor(
@@ -37,6 +39,9 @@ export class DashboardComponent implements OnInit, OnDestroy {
     this.loadMonitors();
     this.subscribeToAlerts();
     this.startPerformanceMonitoring();
+
+    // Check reconnection status periodically
+    this.checkReconnectionStatus();
   }
 
   ngOnDestroy(): void {
@@ -52,12 +57,33 @@ export class DashboardComponent implements OnInit, OnDestroy {
         // Reset performance to default values when system becomes inactive
         if (!connected) {
           this.performance = this.getDefaultPerformance();
+          this.isReconnecting = false;
+        } else {
+          // When reconnected, reload data
+          this.isReconnecting = false;
+          this.loadSystemStats();
+          this.loadMonitors();
         }
 
         this.cdr.detectChanges();
       });
     });
     this.subscriptions.push(connectionSub);
+  }
+
+  private checkReconnectionStatus(): void {
+    // Update reconnection status every second
+    const statusInterval = setInterval(() => {
+      this.ngZone.run(() => {
+        this.reconnectionStatus = this.websocketService.getReconnectionStatus();
+        this.cdr.detectChanges();
+      });
+    }, 1000);
+
+    // Clean up interval on destroy
+    this.subscriptions.push({
+      unsubscribe: () => clearInterval(statusInterval)
+    } as Subscription);
   }
 
   private loadSystemStats(): void {
@@ -116,6 +142,21 @@ export class DashboardComponent implements OnInit, OnDestroy {
       },
       timestamp: new Date().toISOString()
     };
+  }
+
+  reconnectToServer(): void {
+    console.log('🔄 User requested manual reconnection');
+    this.isReconnecting = true;
+    this.websocketService.resetReconnectionAttempts();
+    this.websocketService.reconnect();
+
+    // Reset reconnecting flag after 10 seconds if still not connected
+    setTimeout(() => {
+      if (!this.isSystemActive) {
+        this.isReconnecting = false;
+        this.cdr.detectChanges();
+      }
+    }, 10000);
   }
 
   getSeverityColor(severity: string): string {

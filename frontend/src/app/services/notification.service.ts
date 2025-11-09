@@ -35,6 +35,13 @@ export class NotificationService {
   }
 
   addNotification(alert: Alert, markAsRead: boolean = false): void {
+    console.log('📬 addNotification called:', {
+      alert_id: alert.id,
+      severity: alert.severity,
+      markAsRead: markAsRead,
+      message: alert.message.substring(0, 50)
+    });
+
     const notification: Notification = {
       id: alert.id || this.generateId(),
       alert: alert,
@@ -47,14 +54,21 @@ export class NotificationService {
     this.notifications.next([notification, ...current]);
     this.updateUnreadCount();
 
+    console.log('Current notifications count:', this.notifications.value.length);
+    console.log('Unread count:', this.unreadCount.value);
+
     // Add to toast queue only if it should show toast
     if (!markAsRead) {
+      console.log('Adding to toast queue...');
       this.addToToastQueue(notification);
 
       // Show browser notification for High and Critical severity alerts
       if (this.isHighPriorityAlert(alert)) {
+        console.log('High priority alert - showing browser notification');
         this.showBrowserNotification(alert);
       }
+    } else {
+      console.log('Skipping toast - marked as read');
     }
   }
 

@@ -28,7 +28,7 @@ logging:
   format: '[%(levelname)-8s] [%(source)-15s] %(filename)s:%(lineno)-5s %(message)s'
 tasks:
   FilesystemMonitor:
-    enabled: false
+    enabled: true
     description: Monitors file system operations using ETW
     priority: high
   IOMonitor:
@@ -36,11 +36,11 @@ tasks:
     description: Monitors I/O operations and CPU usage
     priority: medium
   PerformanceMonitor:
-    enabled: false
+    enabled: true
     description: Monitors system performance metrics
     priority: medium
   ProcessMonitor:
-    enabled: false
+    enabled: true
     description: Monitors process creation and termination
     priority: high
   RegistryMonitor:
@@ -52,50 +52,27 @@ tasks:
     description: Generates test alerts for development
     priority: low
 whitelist:
-  processes:
-  - C:\Program Files\JetBrains\PyCharm 2024.3.1\bin\pycharm64.exe
-  - C:\Program Files\Microsoft VS Code\Code.exe
-  - C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\IDE\devenv.exe
-  - C:\Python\python.exe
+  processes: []
   directories:
   - C:\Windows\System32\LogFiles\WMI\RtBackup\
+  - C:\Users\MSI\AppData\
   - C:\Program Files\WindowsApps\
+  - C:\Users\MSI\OneDrive\
   - C:\ProgramData\
   - C:\Device\
   - C:\Windows\Temp\
 detection:
-  entropy_threshold: 7
+  entropy_threshold: 7.0
   file_operation_threshold: 50
   rapid_deletion_threshold: 20
   time_window_seconds: 10
-  suspicion_score_alert_threshold: 70
+  suspicion_score_alert_threshold: 70.0
   enable_machine_learning: false
   process_tree_cleanup_interval: 300
   max_events_per_process: 1000
 response:
   auto_response_enabled: false
-  quarantine_path: C:\RansomwareDetector\Quarantine
-  backup_before_action: true
-performance:
-  max_concurrent_tasks: 10
-  event_queue_size: 1000
-  task_timeout_seconds: 30
-  filesystem_monitor:
-    event_sampling_rate: 5
-    entropy_check_enabled: true
-    max_entropy_blocks: 5
-  io_monitor:
-    event_sampling_rate: 10
-    high_io_threshold_mb: 100
-  process_monitor:
-    module_load_sampling_rate: 5
-    cache_cleanup_interval: 1000
-  performance_monitor:
-    collection_interval_seconds: 10
-security:
-  require_admin_privileges: true
-  enable_audit_logging: true
-development:
-  debug_mode: true
-  reload_on_change: false
-  generate_test_data: true
+config_hash:
+  algorithm: md5
+  hash: 7635eaba1378523c5a95c7d94cb2332f
+  timestamp: '2025-11-09T20:58:50.306835'

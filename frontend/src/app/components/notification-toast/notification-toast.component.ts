@@ -19,6 +19,14 @@ export class NotificationToastComponent implements OnInit, OnDestroy {
   ngOnInit(): void {
     this.subscription = this.notificationService.toastQueue$.subscribe(
       notifications => {
+        console.log('Toast component received queue update:', notifications.length, 'toasts');
+        if (notifications.length > 0) {
+          console.log('Toast details:', notifications.map(n => ({
+            id: n.id,
+            severity: n.alert.severity,
+            message: n.alert.message.substring(0, 50)
+          })));
+        }
         this.toastNotifications = notifications;
       }
     );
@@ -54,4 +62,3 @@ export class NotificationToastComponent implements OnInit, OnDestroy {
     }
   }
 }
-

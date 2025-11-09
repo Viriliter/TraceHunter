@@ -6,6 +6,7 @@ from flask import Flask
 from flask_socketio import SocketIO
 from flask_cors import CORS
 
+from backend.controller.alert_handler import AlertHandler
 from backend.utils import performance_tracker
 from backend.utils.logging import LogManager, ConsoleHandler, FileHandler, RotatingFileHandler, LogLevel
 from backend.core.configuration_manager import ConfigurationManager
@@ -61,6 +62,9 @@ def run_async_tasks():
     # Set broker in SessionManager for task reinitialization
     SessionManager.get().set_broker(BROKER)
 
+    # Set broker in SystemIndexer for notifications
+    #SYSTEM_INDEXER.set_message_broker(BROKER)
+
     # Check if system indexing is needed
     if SYSTEM_INDEXER.needs_indexing():
         LogManager.get().info("System indexing required. Starting indexing process...", source="INIT")
@@ -99,6 +103,7 @@ def run_async_tasks():
     core_tasks = {
         "MonitorHandler": MonitorHandler,
         "DetectionEngine": DetectionEngine,
+        "AlertHandler": AlertHandler,
         "Executor": Executor,
     }
 

@@ -4,6 +4,49 @@
     <p class="subtitle">Real-time ransomware detection and monitoring</p>
   </div>
 
+  <!-- Connection Status Banner -->
+  @if (!isSystemActive) {
+    <div class="connection-banner">
+      <div class="banner-content">
+        <div class="banner-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+              d="M12 9v2m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
+        </div>
+        <div class="banner-text">
+          <h4>System Disconnected</h4>
+          <p>
+            @if (isReconnecting) {
+              Reconnecting to server... (Attempt {{ reconnectionStatus.attempts }}/{{ reconnectionStatus.maxAttempts }})
+            } @else if (!reconnectionStatus.canRetry) {
+              Maximum reconnection attempts reached. Please check if the server is running.
+            } @else {
+              Unable to connect to the server. The system will automatically retry every 5 seconds.
+            }
+          </p>
+        </div>
+        <button class="reconnect-button"
+                (click)="reconnectToServer()"
+                [disabled]="isReconnecting || !reconnectionStatus.canRetry">
+          @if (isReconnecting) {
+            <svg class="spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+            Reconnecting...
+          } @else {
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+            Reconnect Now
+          }
+        </button>
+      </div>
+    </div>
+  }
+
   <div class="dashboard-content">
     <!-- Stats Grid -->
     <div class="stats-grid">

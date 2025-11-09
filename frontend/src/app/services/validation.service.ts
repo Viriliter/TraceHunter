@@ -55,6 +55,34 @@ export interface DirectoryBrowseResult {
   entries: DirectoryEntry[];
 }
 
+export interface WhitelistProcessResult {
+  success: boolean;
+  message?: string;
+  error?: string;
+  process?: {
+    name: string;
+    path: string;
+    md5: string;
+    is_signed: boolean;
+    signer: string | null;
+    added_at: string;
+    has_hash: boolean;
+  };
+}
+
+export interface WhitelistProcessesResult {
+  success: boolean;
+  processes: Array<{
+    name: string;
+    path: string;
+    md5: string;
+    is_signed: boolean;
+    signer: string | null;
+    added_at: string;
+    has_hash: boolean;
+  }>;
+}
+
 @Injectable({
   providedIn: 'root'
 })
@@ -95,6 +123,27 @@ export class ValidationService {
   }
 
   /**
+   * Add process to whitelist with MD5 hash calculation
+   */
+  addProcessToWhitelist(path: string): Observable<WhitelistProcessResult> {
+    return this.http.post<WhitelistProcessResult>(`${this.apiUrl}/whitelist/process`, { path });
+  }
+
+  /**
+   * Remove process from whitelist
+   */
+  removeProcessFromWhitelist(processName: string): Observable<{ success: boolean; message?: string; error?: string }> {
+    return this.http.delete<any>(`${this.apiUrl}/whitelist/process/${processName}`);
+  }
+
+  /**
+   * Get all whitelisted processes with details
+   */
+  getWhitelistedProcesses(): Observable<WhitelistProcessesResult> {
+    return this.http.get<WhitelistProcessesResult>(`${this.apiUrl}/whitelist/processes`);
+  }
+
+  /**
    * Client-side validation for numeric ranges
    */
   validateNumber(value: number, min?: number, max?: number): { valid: boolean; message: string } {
@@ -107,4 +156,3 @@ export class ValidationService {
     return { valid: true, message: '' };
   }
 }
-

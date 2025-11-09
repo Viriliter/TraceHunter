@@ -357,13 +357,13 @@
           <div class="whitelist-wrapper">
             <div class="whitelist-list">
               <div class="whitelist-item" *ngFor="let process of config.whitelist?.processes; let i = index"
-                   [class.path-valid]="isPathValid(process)"
-                   [class.path-invalid]="isPathInvalid(process)"
-                   [class.path-checking]="isPathChecking(process)">
-                <input class="whitelist-text path-input" type="text" [value]="process" readonly
-                       title="{{ process }}">
+                   [class.path-valid]="isPathValid(getProcessPath(process))"
+                   [class.path-invalid]="isPathInvalid(getProcessPath(process))"
+                   [class.path-checking]="isPathChecking(getProcessPath(process))">
+                <input class="whitelist-text path-input" type="text" [value]="getProcessPath(process)" readonly
+                       title="{{ getProcessDisplayText(process) }}">
                 <div class="path-actions">
-                   <button class="btn-remove" (click)="removeWhitelistProcess(process)" [disabled]="!isSystemActive" title="Remove">
+                   <button class="btn-remove" (click)="removeWhitelistProcess(getProcessName(process))" [disabled]="!isSystemActive" title="Remove">
                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                              d="M6 18L18 6M6 6l12 12"></path>

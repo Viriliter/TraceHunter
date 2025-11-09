@@ -51,7 +51,7 @@ class ProcessMonitor(BaseMonitor):
         self.__cleanup_counter = 0
         self.__cleanup_interval = 1000  # Clean up every 1000 events
 
-    @trace_calls(source="ProcessMonitor")
+    #@trace_calls(source="ProcessMonitor")
     @handle_errors(max_errors=100, log_interval=50, log_first_n=10)
     def resolve_process_creation_event(self, event: Tuple[int, Any]) -> Optional[dict]:
         """Resolve Sysmon process creation event data (Event ID 1: ProcessCreate)"""
@@ -109,7 +109,7 @@ class ProcessMonitor(BaseMonitor):
             "current_directory": current_directory
         }
 
-    @trace_calls(source="ProcessMonitor")
+    #@trace_calls(source="ProcessMonitor")
     @handle_errors(max_errors=100, log_interval=50, log_first_n=10)
     def resolve_process_termination_event(self, event: Tuple[int, Any]) -> Optional[dict]:
         """Resolve Sysmon process termination event data (Event ID 5: ProcessTerminate)"""
@@ -146,7 +146,7 @@ class ProcessMonitor(BaseMonitor):
             "utc_time": utc_time
         }
 
-    @trace_calls(source="ProcessMonitor")
+    #@trace_calls(source="ProcessMonitor")
     @handle_errors(max_errors=100, log_interval=50, log_first_n=10)
     def resolve_image_load_event(self, event: Tuple[int, Any]) -> Optional[dict]:
         """Resolve Sysmon image load event data (Event ID 7: ImageLoad)"""
@@ -217,7 +217,7 @@ class ProcessMonitor(BaseMonitor):
             "signature_status": signature_status
         }
 
-    @trace_calls(source="ProcessMonitor")
+    #@trace_calls(source="ProcessMonitor")
     @handle_errors(max_errors=100, log_interval=50, log_first_n=10)
     def resolve_remote_thread_event(self, event: Tuple[int, Any]) -> Optional[dict]:
         """Resolve Sysmon remote thread creation event data (Event ID 8: CreateRemoteThread)"""
@@ -271,7 +271,7 @@ class ProcessMonitor(BaseMonitor):
             "start_function": start_function
         }
 
-    @trace_calls(source="ProcessMonitor")
+    #@trace_calls(source="ProcessMonitor")
     def _callback(self, event: Tuple[int, Any]) -> None:
         """Callback for ETW process events"""
         event_id, event_data = event
@@ -293,7 +293,7 @@ class ProcessMonitor(BaseMonitor):
             # Unknown event type, skip silently
             return None
 
-    @trace_calls(source="ProcessMonitor")
+    #@trace_calls(source="ProcessMonitor")
     def _handle_process_event(self, event: Tuple[int, Any]) -> None:
         """Handle process creation/termination events"""
         event_id, event_data = event
@@ -382,7 +382,7 @@ class ProcessMonitor(BaseMonitor):
         # Increment event counter for status reporting
         self.increment_event_counter()
 
-    @trace_calls(source="ProcessMonitor")
+    #@trace_calls(source="ProcessMonitor")
     def _handle_image_load_event_sampled(self, event: Tuple[int, Any]) -> None:
         """Handle image load events with time-based sampling"""
         self.__module_load_counter += 1
@@ -420,7 +420,7 @@ class ProcessMonitor(BaseMonitor):
             if len(self.__pending_module_events) < 100:  # Prevent unbounded growth
                 self.__pending_module_events.append(event)
 
-    @trace_calls(source="ProcessMonitor")
+    #@trace_calls(source="ProcessMonitor")
     def _handle_image_load_event(self, event: Tuple[int, Any]) -> None:
         """Handle image (DLL/EXE) load events"""
         resolved_event = self.resolve_image_load_event(event)
@@ -512,7 +512,7 @@ class ProcessMonitor(BaseMonitor):
         # Increment event counter for status reporting
         self.increment_event_counter()
 
-    @trace_calls(source="ProcessMonitor")
+    #@trace_calls(source="ProcessMonitor")
     def _cleanup_stale_module_cache(self) -> None:
         """Periodically clean up module cache for terminated processes"""
         try:
@@ -532,7 +532,7 @@ class ProcessMonitor(BaseMonitor):
         except Exception as e:
             LogManager.get().trace(f"Error cleaning module cache: {e}", source=self.task_name)
 
-    @trace_calls(source="ProcessMonitor")
+    #@trace_calls(source="ProcessMonitor")
     def _handle_remote_thread_event(self, event: Tuple[int, Any]) -> None:
         """Handle remote thread creation events (Process Injection detection)"""
         resolved_event = self.resolve_remote_thread_event(event)
