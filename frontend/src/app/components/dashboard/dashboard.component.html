@@ -154,10 +154,17 @@
             </div>
             <div class="performance-info">
               <div class="performance-title">Disk I/O</div>
-              <div class="performance-value">
-                R: {{ formatSpeed(performance?.disk?.read ?? 0) }} / W: {{ formatSpeed(performance?.disk?.write ?? 0) }}
-                <span class="performance-subtitle">{{ (performance?.disk?.usage ?? 0).toFixed(1) }}% Usage</span>
+              <div class="performance-value-stacked">
+                <div class="value-row">
+                  <span class="value-label">Read:</span>
+                  <span class="value-data">{{ formatSpeed(performance?.disk?.read ?? 0) }}</span>
+                </div>
+                <div class="value-row">
+                  <span class="value-label">Write:</span>
+                  <span class="value-data">{{ formatSpeed(performance?.disk?.write ?? 0) }}</span>
+                </div>
               </div>
+              <span class="performance-subtitle">{{ (performance?.disk?.usage ?? 0).toFixed(1) }}% Usage</span>
             </div>
           </div>
           <div class="progress-bar">
@@ -172,15 +179,22 @@
             <div class="performance-icon network">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                  d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" />
+                  d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />
               </svg>
             </div>
             <div class="performance-info">
               <div class="performance-title">Network</div>
-              <div class="performance-value">
-                ↓ {{ formatBandwidth(performance?.network?.received ?? 0) }} / ↑ {{ formatBandwidth(performance?.network?.sent ?? 0) }}
-                <span class="performance-subtitle">{{ performance?.network?.bandwidth ?? 0 }} Mbps Available</span>
+              <div class="performance-value-stacked">
+                <div class="value-row">
+                  <span class="value-label">Download:</span>
+                  <span class="value-data">{{ formatBandwidth(performance?.network?.received ?? 0) }}</span>
+                </div>
+                <div class="value-row">
+                  <span class="value-label">Upload:</span>
+                  <span class="value-data">{{ formatBandwidth(performance?.network?.sent ?? 0) }}</span>
+                </div>
               </div>
+              <span class="performance-subtitle">{{ performance?.network?.bandwidth ?? 0 }} Mbps Available</span>
             </div>
           </div>
           <div class="progress-bar">

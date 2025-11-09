@@ -24,7 +24,7 @@ import { VersionService } from '../../services/version.service';
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 1rem 2rem;
+      padding: 1rem 2rem 0.5rem 1rem;
       max-width: 100%;
     }
 

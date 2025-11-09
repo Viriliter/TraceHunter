@@ -105,9 +105,19 @@
     <div class="performance-section">
       <h3 class="section-title">System Performance</h3>
       <div class="performance-grid">
+        <!-- CPU Performance Card -->
         <div class="performance-card">
+          <div class="performance-label-wrapper">
+            <div class="performance-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z" />
+              </svg>
+            </div>
+            <span class="performance-resource-name">CPU</span>
+          </div>
           <div class="performance-header">
-            <span class="performance-title">CPU Usage</span>
+            <span class="performance-title">Processor Usage</span>
             <span class="performance-value">{{ (performance?.cpu?.usage ?? 0).toFixed(1) }}%</span>
           </div>
           <div class="progress-bar">
@@ -116,7 +126,7 @@
                  [style.background]="getPerformanceColor(performance?.cpu?.usage ?? 0)"></div>
           </div>
           <div class="performance-detail">
-            {{ performance?.cpu?.cores ?? 0 }} Cores
+            {{ performance?.cpu?.cores ?? 0 }} Cores Available
           </div>
           <button class="performance-details-btn"
                   *ngIf="isSystemActive"
@@ -126,13 +136,23 @@
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                 d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
             </svg>
-            Details
+            View Details
           </button>
         </div>
 
+        <!-- Memory Performance Card -->
         <div class="performance-card">
+          <div class="performance-label-wrapper">
+            <div class="performance-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01" />
+              </svg>
+            </div>
+            <span class="performance-resource-name">Memory</span>
+          </div>
           <div class="performance-header">
-            <span class="performance-title">Memory Usage</span>
+            <span class="performance-title">RAM Usage</span>
             <span class="performance-value">{{ formatBytes(performance?.memory?.used ?? 0) }} / {{ formatBytes(performance?.memory?.total ?? 0) }}</span>
           </div>
           <div class="progress-bar">
@@ -151,14 +171,33 @@
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                 d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4" />
             </svg>
-            Details
+            View Details
           </button>
         </div>
 
+        <!-- Disk Performance Card -->
         <div class="performance-card">
+          <div class="performance-label-wrapper">
+            <div class="performance-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4" />
+              </svg>
+            </div>
+            <span class="performance-resource-name">Disk</span>
+          </div>
           <div class="performance-header">
-            <span class="performance-title">Disk I/O</span>
-            <span class="performance-value">R: {{ formatSpeed(performance?.disk?.read ?? 0) }} / W: {{ formatSpeed(performance?.disk?.write ?? 0) }}</span>
+            <span class="performance-title">I/O Activity</span>
+          </div>
+          <div class="performance-value-stacked">
+            <div class="value-row">
+              <span class="value-label">Read:</span>
+              <span class="value-data">{{ formatSpeed(performance?.disk?.read ?? 0) }}</span>
+            </div>
+            <div class="value-row">
+              <span class="value-label">Write:</span>
+              <span class="value-data">{{ formatSpeed(performance?.disk?.write ?? 0) }}</span>
+            </div>
           </div>
           <div class="progress-bar">
             <div class="progress-fill"
@@ -176,14 +215,33 @@
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                 d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
             </svg>
-            Details
+            View Details
           </button>
         </div>
 
+        <!-- Network Performance Card -->
         <div class="performance-card">
+          <div class="performance-label-wrapper">
+            <div class="performance-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 919-9" />
+              </svg>
+            </div>
+            <span class="performance-resource-name">Network</span>
+          </div>
           <div class="performance-header">
-            <span class="performance-title">Network</span>
-            <span class="performance-value">↓ {{ formatBandwidth(performance?.network?.received ?? 0) }} / ↑ {{ formatBandwidth(performance?.network?.sent ?? 0) }}</span>
+            <span class="performance-title">Traffic</span>
+          </div>
+          <div class="performance-value-stacked">
+            <div class="value-row">
+              <span class="value-label">Download:</span>
+              <span class="value-data">{{ formatBandwidth(performance?.network?.received ?? 0) }}</span>
+            </div>
+            <div class="value-row">
+              <span class="value-label">Upload:</span>
+              <span class="value-data">{{ formatBandwidth(performance?.network?.sent ?? 0) }}</span>
+            </div>
           </div>
           <div class="progress-bar">
             <div class="progress-fill"
@@ -191,7 +249,7 @@
                  [style.background]="getPerformanceColor(getNetworkPercentage())"></div>
           </div>
           <div class="performance-detail">
-            {{ performance?.network?.bandwidth ?? 0 }} Mbps Available
+            {{ performance?.network?.bandwidth ?? 0 }} Mbps Bandwidth
           </div>
           <button class="performance-details-btn"
                   *ngIf="isSystemActive"
@@ -199,9 +257,9 @@
                   title="View top network-intensive processes">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9" />
+                d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 919-9" />
             </svg>
-            Details
+            View Details
           </button>
         </div>
       </div>
