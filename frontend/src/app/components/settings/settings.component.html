@@ -430,7 +430,7 @@
       </div>
       <div class="browser-body">
         <div class="browser-path-bar">
-          <button class="btn-path-up" (click)="navigateToParent()" [disabled]="!currentBrowserPath">
+          <button class="btn-path-up" (click)="navigateToParent()" [disabled]="!currentBrowserPath || browserLoading">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7l5-5 5 5M12 2v20"/></svg>
             Up
           </button>

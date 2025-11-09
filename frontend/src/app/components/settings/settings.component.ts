@@ -55,6 +55,10 @@ export class SettingsComponent implements OnInit, OnDestroy {
   currentBrowserPath = '';
   browserLoading = false;
 
+  // Cache for directory entries to avoid redundant API calls
+  private directoryCache = new Map<string, { entries: DirectoryEntry[], timestamp: number }>();
+  private readonly CACHE_DURATION = 30000; // 30 seconds cache
+
   // Browser capability detection
   private get supportsNativeFilePicker(): boolean {
     // Check if we're running in Electron or a browser that exposes file.path
@@ -63,27 +67,51 @@ export class SettingsComponent implements OnInit, OnDestroy {
     return !!(window as any).electron || (navigator.userAgent.includes('Electron'));
   }
 
+  // Optimized filtering with memoization
+  private _cachedFilteredEntries: DirectoryEntry[] | null = null;
+  private _lastBrowserType: 'process' | 'directory' | 'log' | null = null;
+  private _lastEntriesLength: number = 0;
+
   // Get filtered entries based on browser type
   get filteredBrowserEntries(): DirectoryEntry[] {
-    if (!this.browserEntries) return [];
+    if (!this.browserEntries || this.browserEntries.length === 0) return [];
 
-    // For process picker, show only executable files and directories
-    if (this.browserType === 'process') {
-      return this.browserEntries.filter(entry => {
-        if (entry.is_directory) return true;
-        // Show only executable files (.exe, .dll, .sys on Windows)
-        const ext = entry.name.toLowerCase().split('.').pop();
-        return ext === 'exe' || ext === 'dll' || ext === 'sys' || ext === 'bat' || ext === 'cmd';
-      });
+    // Return cached result if nothing changed
+    if (this._cachedFilteredEntries &&
+        this._lastBrowserType === this.browserType &&
+        this._lastEntriesLength === this.browserEntries.length) {
+      return this._cachedFilteredEntries;
+    }
+
+    // Update cache tracking
+    this._lastBrowserType = this.browserType;
+    this._lastEntriesLength = this.browserEntries.length;
+
+    // For directory picker, show only directories (most common case, optimize first)
+    if (this.browserType === 'directory') {
+      this._cachedFilteredEntries = this.browserEntries.filter(entry => entry.is_directory);
+      return this._cachedFilteredEntries;
     }
 
     // For log file picker, show all files and directories
     if (this.browserType === 'log') {
-      return this.browserEntries;
+      this._cachedFilteredEntries = this.browserEntries;
+      return this._cachedFilteredEntries;
     }
 
-    // For directory picker, show only directories
-    return this.browserEntries.filter(entry => entry.is_directory);
+    // For process picker, show only executable files and directories
+    // Pre-compile the executable extensions set for faster lookup
+    const executableExts = new Set(['exe', 'dll', 'sys', 'bat', 'cmd']);
+    this._cachedFilteredEntries = this.browserEntries.filter(entry => {
+      if (entry.is_directory) return true;
+      // Get extension from name (avoiding multiple splits)
+      const lastDot = entry.name.lastIndexOf('.');
+      if (lastDot === -1) return false;
+      const ext = entry.name.substring(lastDot + 1).toLowerCase();
+      return executableExts.has(ext);
+    });
+
+    return this._cachedFilteredEntries;
   }
 
   // Safe accessor for detection settings so template typechecker sees a non-null object
@@ -445,12 +473,12 @@ export class SettingsComponent implements OnInit, OnDestroy {
         next: (result) => {
           if (result.success) {
             console.log('Process added with MD5 hash:', result.process?.md5);
-            this.saveMessage = `Process added successfully with MD5 hash`;
+            this.saveMessage = `Process added successfully`;
             this.saveError = '';
             // Reload configuration to get updated whitelist
             this.loadSettings();
           } else {
-            this.saveError = result.error || 'Failed to add process to whitelist';
+            this.saveError = result.error || 'Failed to add process';
             this.saveMessage = '';
           }
         },

@@ -99,6 +99,8 @@ class TestMonitor(BaseMonitor):
         self.created_files: Dict[str, Dict[str, Any]] = {}
         self.scenario_mode = None
         self.scenario_start_time = None
+        self.next_pid = 1000  # Start PID counter for unique PIDs
+        self.used_pids = set()  # Track used PIDs to avoid collisions
 
     async def _run_impl(self):
         """Main monitor loop - generates realistic test events"""
@@ -391,13 +393,21 @@ class TestMonitor(BaseMonitor):
                 return pid
 
         # Create new process
-        pid = random.randint(1000, 9999)
+        pid = self.next_pid
+        self.next_pid += 1
+
+        # Ensure PID is unique
+        while pid in self.used_pids:
+            pid = self.next_pid
+            self.next_pid += 1
+
         self.active_processes[pid] = {
             "name": process_name,
             "path": process_path,
             "start_time": datetime.now(),
             "parent_pid": random.randint(500, 1000),
         }
+        self.used_pids.add(pid)
 
         return pid
 

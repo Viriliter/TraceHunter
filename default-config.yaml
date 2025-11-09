@@ -28,7 +28,7 @@ logging:
   format: '[%(levelname)-8s] [%(source)-15s] %(filename)s:%(lineno)-5s %(message)s'
 tasks:
   FilesystemMonitor:
-    enabled: true
+    enabled: false
     description: Monitors file system operations using ETW
     priority: high
   IOMonitor:
@@ -36,11 +36,11 @@ tasks:
     description: Monitors I/O operations and CPU usage
     priority: medium
   PerformanceMonitor:
-    enabled: true
+    enabled: false
     description: Monitors system performance metrics
     priority: medium
   ProcessMonitor:
-    enabled: true
+    enabled: false
     description: Monitors process creation and termination
     priority: high
   RegistryMonitor:
@@ -48,7 +48,7 @@ tasks:
     description: Monitors registry modifications
     priority: low
   TestMonitor:
-    enabled: true
+    enabled: false
     description: Generates test alerts for development
     priority: low
 whitelist:
@@ -74,5 +74,5 @@ response:
   auto_response_enabled: false
 config_hash:
   algorithm: md5
-  hash: 902ae9c04d18bae37d60e9d2ffbbf7e0
-  timestamp: '2025-11-09T17:52:39.321178'
+  hash: ec8b7eb26a3c1e155e7066ddf120e437
+  timestamp: '2025-11-09T21:05:36.857232'

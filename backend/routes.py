@@ -753,21 +753,27 @@ def browse_directory():
         # List directories and files
         try:
             entries = []
-            for entry in os.listdir(current_path):
-                full_path = os.path.join(current_path, entry)
-                try:
-                    is_dir = os.path.isdir(full_path)
-                    entries.append({
-                        'name': entry,
-                        'path': full_path,
-                        'is_directory': is_dir,
-                        'is_file': os.path.isfile(full_path)
-                    })
-                except (PermissionError, OSError):
-                    # Skip entries we can't access
-                    continue
+            # Use os.scandir() instead of os.listdir() for better performance
+            # scandir() returns DirEntry objects that cache stat() info
+            with os.scandir(current_path) as it:
+                for entry in it:
+                    try:
+                        # DirEntry.is_dir() and is_file() use cached stat info
+                        # This is much faster than calling os.path.isdir/isfile
+                        is_dir = entry.is_dir(follow_symlinks=False)
+                        is_file = entry.is_file(follow_symlinks=False)
 
-            # Sort: directories first, then files
+                        entries.append({
+                            'name': entry.name,
+                            'path': entry.path,
+                            'is_directory': is_dir,
+                            'is_file': is_file
+                        })
+                    except (PermissionError, OSError):
+                        # Skip entries we can't access
+                        continue
+
+            # Sort: directories first, then files (case-insensitive)
             entries.sort(key=lambda x: (not x['is_directory'], x['name'].lower()))
 
             # Get parent directory
