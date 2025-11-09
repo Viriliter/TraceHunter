@@ -14,6 +14,7 @@ import psutil
 from backend.monitors.filesystem_monitor import FilesystemMonitor
 from backend.monitors.registery_monitor import RegistryMonitor
 from backend.monitors.process_monitor import ProcessMonitor
+from backend.monitors.network_monitor import NetworkMonitor
 from backend.core.base_task import BaseTask
 from backend.core.channel import Channel
 from backend.core.event import Event, EventType, create_alert_event
@@ -1210,38 +1211,116 @@ class DetectionEngine(BaseTask):
             )
 
     async def _handle_network_event(self, process_node: ProcessNode, activity: str, details: dict, event: Event) -> None:
-        """Handle network monitoring events"""
+        """Handle network monitoring events from NetworkMonitor"""
         process_node.network_operations.append(event)
 
-        if activity == "NetworkConnection":
-            # Track new external IPs contacted
-            destination_ip = details.get("destination_ip")
-            destination_port = details.get("destination_port")
+        # Extract common network details
+        remote_ip = details.get("remote_ip", "Unknown")
+        remote_port = details.get("remote_port", 0)
+        local_ip = details.get("local_ip", "Unknown")
+        local_port = details.get("local_port", 0)
+        size = details.get("size", 0)
+        suspicious_indicators = details.get("suspicious_indicators", [])
+        is_suspicious = details.get("is_suspicious", False)
+        connection_count = details.get("connection_count", 0)
 
-            if destination_ip:
-                process_node.external_ips_contacted.add(destination_ip)
+        # Track external IPs contacted
+        if remote_ip and remote_ip != "Unknown":
+            process_node.external_ips_contacted.add(remote_ip)
 
-                # Check for suspicious IPs (non-standard ports or suspicious IP ranges)
-                suspicious_ports = [4444, 8080, 9999, 6667, 1337]
-                if destination_port in suspicious_ports:
-                    process_node.suspicion_score += 15.0
+        # Handle different network activity types
+        if activity == NetworkMonitor.ActivityTypes.TCP_CONNECT:
+            # TCP connection established
+            LogManager.get().trace(
+                f"TCP connection: {process_node.name} (PID: {process_node.pid}) -> {remote_ip}:{remote_port}",
+                source=self.task_name
+            )
+
+            # Check for suspicious indicators from NetworkMonitor
+            if is_suspicious and suspicious_indicators:
+                for indicator in suspicious_indicators:
+                    if indicator == "port_scan":
+                        process_node.suspicion_score += 20.0
+                        LogManager.get().warning(
+                            f"Port scanning detected: {process_node.name} (PID: {process_node.pid})",
+                            source=self.task_name
+                        )
+                    elif indicator == "high_frequency":
+                        process_node.suspicion_score += 15.0
+                        LogManager.get().warning(
+                            f"High-frequency beaconing detected: {process_node.name} (PID: {process_node.pid}) -> {remote_ip}:{remote_port}",
+                            source=self.task_name
+                        )
+                    elif indicator.startswith("suspicious_port_"):
+                        port_num = indicator.split("_")[-1]
+                        process_node.suspicion_score += 18.0
+                        LogManager.get().warning(
+                            f"Connection to suspicious port {port_num}: {process_node.name} (PID: {process_node.pid}) -> {remote_ip}:{remote_port}",
+                            source=self.task_name
+                        )
+
+            # Check for connections to multiple unique IPs (potential C2 or lateral movement)
+            if len(process_node.external_ips_contacted) > 10:
+                process_node.suspicion_score += 8.0
+
+        elif activity == NetworkMonitor.ActivityTypes.TCP_SEND:
+            # TCP data sent - track for potential exfiltration
+            if size > 0:
+                process_node.network_uploads_bytes += size
+
+                # Check for large data transfers
+                if size > 10_000_000:  # 10 MB in single send
+                    process_node.suspicion_score += 12.0
                     LogManager.get().warning(
-                        f"Suspicious network connection: {process_node.name} (PID: {process_node.pid}) -> {destination_ip}:{destination_port}",
+                        f"Large data transfer: {process_node.name} (PID: {process_node.pid}) sent {size / (1024*1024):.2f} MB to {remote_ip}:{remote_port}",
                         source=self.task_name
                     )
 
-        elif activity == "DataSent":
-            # Track data exfiltration volume
-            bytes_sent = details.get("bytes_sent", 0)
-            process_node.network_uploads_bytes += bytes_sent
+                # Check for data exfiltration pattern (large cumulative uploads)
+                total_mb = process_node.network_uploads_bytes / (1024 * 1024)
+                if total_mb > 100:  # More than 100 MB total
+                    process_node.suspicion_score += 15.0
+                    LogManager.get().warning(
+                        f"Potential data exfiltration: {process_node.name} (PID: {process_node.pid}) uploaded {total_mb:.2f} MB total",
+                        source=self.task_name
+                    )
 
-            # Check for large data uploads (potential exfiltration)
-            if bytes_sent > 10_000_000:  # 10 MB
+        elif activity == NetworkMonitor.ActivityTypes.UDP_SEND:
+            # UDP send - less common for ransomware but can be used for DNS exfiltration
+            if size > 0:
+                process_node.network_uploads_bytes += size
+
+            # Check for unusual UDP traffic patterns
+            if remote_port == 53 and size > 512:  # Large DNS queries (potential DNS tunneling)
                 process_node.suspicion_score += 10.0
                 LogManager.get().warning(
-                    f"Large data upload detected: {process_node.name} (PID: {process_node.pid}) sent {bytes_sent} bytes",
+                    f"Potential DNS tunneling: {process_node.name} (PID: {process_node.pid}) large UDP to port 53",
                     source=self.task_name
                 )
+
+        elif activity == NetworkMonitor.ActivityTypes.TCP_DISCONNECT:
+            # TCP disconnection - log for forensics
+            LogManager.get().trace(
+                f"TCP disconnect: {process_node.name} (PID: {process_node.pid}) from {remote_ip}:{remote_port}",
+                source=self.task_name
+            )
+
+        # Check for Tor connections (ports 9001, 9050, 9051)
+        tor_ports = {9001, 9050, 9051}
+        if remote_port in tor_ports:
+            process_node.suspicion_score += 25.0
+            LogManager.get().warning(
+                f"Tor network connection detected: {process_node.name} (PID: {process_node.pid}) -> {remote_ip}:{remote_port}",
+                source=self.task_name
+            )
+
+        # Check for connections from unsigned/suspicious processes
+        if not process_node.is_signed and is_suspicious:
+            process_node.suspicion_score += 10.0
+            LogManager.get().warning(
+                f"Unsigned process with suspicious network activity: {process_node.name} (PID: {process_node.pid})",
+                source=self.task_name
+            )
 
     async def _handle_io_event(self, process_node: ProcessNode, activity: str, details: dict, event: Event) -> None:
         """Handle I/O monitoring events (file and registry)"""

@@ -46,6 +46,32 @@ class DetectionRule(Enum):
         "Catches ransomware attempting to encrypt network drives and shared resources"
     )
 
+    # High Severity Rules - Network & C2 Communication
+    C2_COMMUNICATION = (
+        "C2 Communication",
+        "Detects outbound connections to known malicious ports commonly used by ransomware command and control servers"
+    )
+
+    PORT_SCANNING = (
+        "Port Scanning",
+        "Detects rapid connection attempts to multiple ports indicating reconnaissance or lateral movement"
+    )
+
+    HIGH_FREQUENCY_BEACONING = (
+        "High-Frequency Beaconing",
+        "Catches repetitive network connections to the same endpoint, typical of C2 beaconing behavior"
+    )
+
+    DATA_EXFILTRATION = (
+        "Data Exfiltration",
+        "Detects large volume of data being sent to external IP addresses before encryption"
+    )
+
+    TOR_CONNECTION = (
+        "Tor Network Connection",
+        "Detects connections to Tor network, commonly used by ransomware for anonymous C2 communication"
+    )
+
     # High Severity Rules - Impact & Extortion
     RANSOM_NOTE_DEPLOYMENT = (
         "Ransom Note Deployment",
@@ -142,4 +168,3 @@ class DetectionRule(Enum):
     def __repr__(self) -> str:
         """Detailed representation of the rule."""
         return f"<DetectionRule.{self.name}: {self._rule_name}>"
-
