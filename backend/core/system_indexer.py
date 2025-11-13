@@ -7,8 +7,9 @@ import json
 import threading
 import psutil
 from pathlib import Path
-from typing import Dict, List, Callable, Optional
+from typing import Dict, List, Callable
 from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from backend.utils.logging import LogManager
 
@@ -58,6 +59,13 @@ class SystemIndexer:
         # Callbacks for progress updates
         self._progress_callbacks: List[Callable[[float, str], None]] = []
         self._stop_requested = False  # flag to support stop()
+
+        # Real-time counters for indexing progress
+        self._current_counts = {
+            "processes": 0,
+            "executables": 0,
+            "folders": 0
+        }
 
     @classmethod
     def get(cls) -> 'SystemIndexer':
@@ -542,6 +550,10 @@ class SystemIndexer:
 
             self._index_data["processes"] = processes
 
+            # Update real-time counter
+            with self._lock:
+                self._current_counts["processes"] = len(processes)
+
             LogManager.get().info(
                 f"Indexed {len(processes)} running processes",
                 source="SystemIndexer"
@@ -554,24 +566,59 @@ class SystemIndexer:
             )
 
     def _index_folders(self):
-        """Index system folders structure"""
+        """Index system folders structure using parallel processing"""
         try:
             folders = {}
-            total_paths = len(self.SYSTEM_PATHS)
+            existing_paths = [path for path in self.SYSTEM_PATHS if os.path.exists(path)]
+            total_paths = len(existing_paths)
 
-            for idx, path in enumerate(self.SYSTEM_PATHS):
-                if self._stop_requested:
-                    break
-                if not os.path.exists(path):
-                    continue
+            if total_paths == 0:
+                LogManager.get().warning("No system paths found to index", source="SystemIndexer")
+                return
 
-                # Update progress within this step
-                sub_progress = 50.0 + (30.0 * (idx / max(total_paths,1)))
-                self._notify_progress(sub_progress, f"Indexing folder: {path}")
+            completed = 0
 
-                folders[path] = self._scan_directory(path, max_depth=2)
+            # Use ThreadPoolExecutor for parallel folder scanning
+            with ThreadPoolExecutor(max_workers=min(4, total_paths)) as executor:
+                # Submit all folder scan tasks
+                future_to_path = {
+                    executor.submit(self._scan_directory, path, max_depth=2): path
+                    for path in existing_paths
+                }
+
+                # Process completed tasks
+                for future in as_completed(future_to_path):
+                    if self._stop_requested:
+                        break
+
+                    path = future_to_path[future]
+                    try:
+                        result = future.result()
+                        folders[path] = result
+                        completed += 1
+
+                        # Update real-time counter
+                        with self._lock:
+                            self._current_counts["folders"] = len(folders)
+
+                        # Update progress: 25% to 50% range
+                        progress = 25.0 + (25.0 * (completed / total_paths))
+                        self._notify_progress(progress, f"Indexed folder: {path}")
+
+                    except Exception as e:
+                        LogManager.get().error(
+                            f"Error indexing folder {path}: {e}",
+                            source="SystemIndexer"
+                        )
+                        folders[path] = {"error": str(e)}
+                        completed += 1
 
             self._index_data["folders"] = folders
+
+            LogManager.get().info(
+                f"Indexed {len(folders)} system folders",
+                source="SystemIndexer"
+            )
 
         except Exception as e:
             LogManager.get().error(
@@ -606,21 +653,20 @@ class SystemIndexer:
             return {"error": str(e)}
 
     def _index_executables(self):
-        """Index system executables in common locations"""
+        """Index system executables in common locations using parallel processing"""
         try:
             from backend.utils.utility import calculate_file_hashes, verify_file_signature
 
             executables = {}
-            total_scanned = 0
-            total_signed = 0
+            executables_lock = threading.Lock()
 
+            # First, collect all executable paths
+            exe_paths = []
             for base_path in self.SYSTEM_PATHS:
                 if self._stop_requested:
                     break
                 if not os.path.exists(base_path):
                     continue
-
-                self._notify_progress(80.0, f"Scanning executables in {base_path}")
 
                 # Scan for .exe files (limited depth to avoid taking too long)
                 for root, dirs, files in os.walk(base_path):
@@ -633,64 +679,111 @@ class SystemIndexer:
                         continue
 
                     for file in files:
-                        if self._stop_requested:
-                            break
                         if file.lower().endswith('.exe'):
-                            full_path = None  # Initialize to avoid reference error
-                            try:
-                                full_path = os.path.join(root, file)
-                                stat_info = os.stat(full_path)
-                                total_scanned += 1
+                            exe_paths.append(os.path.join(root, file))
 
-                                exe_info = {
-                                    "name": file,
-                                    "size": stat_info.st_size,
-                                    "modified": stat_info.st_mtime,
-                                    "is_signed": False,
-                                    "signature_valid": False,
-                                    "signer": None,
-                                }
+            total_executables = len(exe_paths)
+            if total_executables == 0:
+                LogManager.get().info("No executables found to index", source="SystemIndexer")
+                return
 
-                                # Check digital signature
-                                sig_info = verify_file_signature(full_path)
-                                exe_info["is_signed"] = sig_info.get("is_signed", False)
-                                exe_info["signature_valid"] = sig_info.get("is_valid", False)
-                                exe_info["signer"] = sig_info.get("signer")
+            LogManager.get().info(
+                f"Found {total_executables} executables to process",
+                source="SystemIndexer"
+            )
 
-                                # Calculate hashes only for signed executables
-                                if exe_info["is_signed"]:
-                                    total_signed += 1
+            completed = 0
+            total_signed = 0
 
-                                    # Update progress for signed files
-                                    if total_signed % 50 == 0:
-                                        self._notify_progress(
-                                            80.0 + (10.0 * (total_signed / max(total_scanned, 1))),
-                                            f"Hashing signed executable: {file}"
-                                        )
+            def process_executable(full_path: str) -> tuple:
+                """Process a single executable file"""
+                try:
+                    stat_info = os.stat(full_path)
 
-                                    # Calculate multiple hashes efficiently
-                                    hashes = calculate_file_hashes(full_path, algorithms=["md5", "sha1", "sha256"])
-                                    exe_info["hashes"] = hashes
+                    exe_info = {
+                        "name": os.path.basename(full_path),
+                        "size": stat_info.st_size,
+                        "modified": stat_info.st_mtime,
+                        "is_signed": False,
+                        "signature_valid": False,
+                        "signer": None,
+                    }
 
-                                    LogManager.get().trace(
-                                        f"Indexed signed executable: {file} (SHA256: {hashes.get('sha256', 'N/A')[:16]}...)",
-                                        source="SystemIndexer"
-                                    )
+                    # Check digital signature
+                    sig_info = verify_file_signature(full_path)
+                    exe_info["is_signed"] = sig_info.get("is_signed", False)
+                    exe_info["signature_valid"] = sig_info.get("is_valid", False)
+                    exe_info["signer"] = sig_info.get("signer")
 
+                    # Calculate SHA256 hash only for signed executables
+                    if exe_info["is_signed"]:
+                        # Calculate only SHA256 hash
+                        hashes = calculate_file_hashes(full_path, algorithms=["sha256"])
+                        exe_info["hash"] = hashes.get("sha256")
+
+                    return (full_path, exe_info, exe_info["is_signed"])
+
+                except (PermissionError, OSError) as e:
+                    LogManager.get().trace(
+                        f"Cannot access {full_path}: {e}",
+                        source="SystemIndexer"
+                    )
+                    return (full_path, None, False)
+
+            # Use ThreadPoolExecutor for parallel processing
+            # Adjust worker count based on CPU cores (signature verification is CPU-intensive)
+            max_workers = min(8, (psutil.cpu_count() or 4))
+
+            with ThreadPoolExecutor(max_workers=max_workers) as executor:
+                # Submit all tasks
+                future_to_path = {
+                    executor.submit(process_executable, path): path
+                    for path in exe_paths
+                }
+
+                # Process completed tasks
+                for future in as_completed(future_to_path):
+                    if self._stop_requested:
+                        # Cancel remaining tasks
+                        for f in future_to_path:
+                            f.cancel()
+                        break
+
+                    try:
+                        full_path, exe_info, is_signed = future.result()
+
+                        if exe_info:
+                            with executables_lock:
                                 executables[full_path] = exe_info
+                                if is_signed:
+                                    total_signed += 1
+                                # Update real-time counter
+                                self._current_counts["executables"] = len(executables)
 
-                            except (PermissionError, OSError) as e:
-                                if full_path:
-                                    LogManager.get().trace(
-                                        f"Cannot access {full_path}: {e}",
-                                        source="SystemIndexer"
-                                    )
-                                pass
+                        completed += 1
+
+                        # Update progress: 50% to 90% range (larger range for this heavy operation)
+                        progress = 50.0 + (40.0 * (completed / total_executables))
+
+                        # Update progress every 10 files or for signed executables
+                        if completed % 10 == 0 or is_signed:
+                            file_name = os.path.basename(full_path)
+                            self._notify_progress(
+                                progress,
+                                f"Processed {completed}/{total_executables} executables ({total_signed} signed)"
+                            )
+
+                    except Exception as e:
+                        LogManager.get().error(
+                            f"Error processing executable: {e}",
+                            source="SystemIndexer"
+                        )
+                        completed += 1
 
             self._index_data["executables"] = executables
 
             LogManager.get().info(
-                f"Indexed {len(executables)} executables ({total_signed} signed with hashes)",
+                f"Indexed {len(executables)} executables ({total_signed} signed with hashes) using {max_workers} workers",
                 source="SystemIndexer"
             )
 
@@ -718,5 +811,14 @@ class SystemIndexer:
         )
 
     def get_indexed_count(self, category: str) -> int:
-        """Get count of indexed items in a category"""
-        return len(self._index_data.get(category, {}))
+        """
+        Get count of indexed items in a category.
+        During indexing, returns real-time count from _current_counts.
+        After indexing, returns final count from _index_data.
+        """
+        with self._lock:
+            # During indexing, use real-time counters
+            if self._is_indexing:
+                return self._current_counts.get(category, 0)
+            # After indexing, use final data
+            return len(self._index_data.get(category, {}))

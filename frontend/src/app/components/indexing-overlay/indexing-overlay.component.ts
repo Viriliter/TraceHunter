@@ -17,7 +17,7 @@ import { Subscription, interval } from 'rxjs';
           </svg>
         </div>
         
-        <h2>{{ complete ? '✅ System Ready' : '⚙️ Initializing System' }}</h2>
+        <h2>{{ complete ? '✅ System Ready' : 'Initializing System' }}</h2>
         
         <div class="progress-bar">
           <div class="progress-fill" [style.width.%]="progress"></div>
