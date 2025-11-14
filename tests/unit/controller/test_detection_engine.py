@@ -125,9 +125,9 @@ def test_detection_thresholds():
     engine = DetectionEngine(broker)
 
     # Check default thresholds
-    assert engine.thresholds['file_operations_per_second'] == 50
+    assert engine.thresholds['blitzkrieg_files_per_second'] == 10
     assert engine.thresholds['high_entropy_threshold'] == 7.0
-    assert engine.thresholds['rapid_deletion_threshold'] == 20
+    assert engine.thresholds['mass_deletion_threshold'] == 20
     assert engine.thresholds['suspicion_score_alert_threshold'] == 70.0
 
 

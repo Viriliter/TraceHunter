@@ -62,7 +62,7 @@ def test_enum_get_all_names():
     print("Testing get_all_names...")
 
     names = DetectionRule.get_all_names()
-    assert len(names) == 11
+    assert len(names) == 19
     assert "Blitzkrieg Encryption" in names
     assert "Double Extortion Fulfillment" in names
     print(f"✓ Found {len(names)} rules")
@@ -79,7 +79,7 @@ def test_enum_iteration():
         count += 1
         print(f"  {count}. {rule.rule_name}")
 
-    assert count == 11
+    assert count == 19
     print(f"✓ Iterated over {count} rules\n")
 
 

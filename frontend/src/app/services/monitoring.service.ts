@@ -207,7 +207,7 @@ export class MonitoringService {
       };
 
       this.notificationService.addNotification(alert, false);
-      console.log(`📊 Monitor status change notification: ${monitor.name} ${previousState} -> ${currentState}`);
+      console.log(`Monitor status change notification: ${monitor.name} ${previousState} -> ${currentState}`);
     }
 
     // Update the tracked state

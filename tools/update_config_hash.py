@@ -19,9 +19,21 @@ import hashlib
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any
+from enum import Enum
 
 
-def calculate_data_hash(data: str, algorithm: str = "md5") -> str:
+class HashAlgorithm(Enum):
+    """Enum for supported hash algorithms."""
+    MD5 = 'md5'
+    SHA1 = 'sha1'
+    SHA256 = 'sha256'
+    SHA512 = 'sha512'
+
+    def __str__(self):
+        return self.value
+
+
+def calculate_data_hash(data: str, algorithm: HashAlgorithm) -> str:
     """
     Calculate hash of a string data using specified algorithm.
     This is a standalone version that doesn't import from backend.
@@ -34,13 +46,13 @@ def calculate_data_hash(data: str, algorithm: str = "md5") -> str:
         Hex string of the hash
     """
     # Create hash object based on algorithm
-    if algorithm.lower() == "md5":
+    if algorithm == HashAlgorithm.MD5:
         hasher = hashlib.md5()
-    elif algorithm.lower() == "sha1":
+    elif algorithm == HashAlgorithm.SHA1:
         hasher = hashlib.sha1()
-    elif algorithm.lower() == "sha256":
+    elif algorithm == HashAlgorithm.SHA256:
         hasher = hashlib.sha256()
-    elif algorithm.lower() == "sha512":
+    elif algorithm == HashAlgorithm.SHA512:
         hasher = hashlib.sha512()
     else:
         raise ValueError(f"Unsupported hash algorithm: {algorithm}")
@@ -51,7 +63,7 @@ def calculate_data_hash(data: str, algorithm: str = "md5") -> str:
 
 def calculate_config_hash(config_dict: Dict[str, Any]) -> str:
     """
-    Calculate MD5 hash of configuration data (excluding hash field).
+    Calculate SHA256 hash of configuration data (excluding hash field).
 
     This matches the logic in ConfigurationManager._calculate_config_hash()
 
@@ -59,7 +71,7 @@ def calculate_config_hash(config_dict: Dict[str, Any]) -> str:
         config_dict: Configuration dictionary
 
     Returns:
-        Hex string of MD5 hash
+        Hex string of SHA256 hash
     """
     # Remove hash field if present (this solves the circular dependency)
     config_copy = config_dict.copy()
@@ -68,8 +80,8 @@ def calculate_config_hash(config_dict: Dict[str, Any]) -> str:
     # Convert to JSON string with deterministic ordering
     json_string = json.dumps(config_copy, sort_keys=True)
 
-    # Calculate MD5 using local function (no backend import)
-    return calculate_data_hash(json_string, algorithm="md5")
+    # Calculate SHA256 using local function (no backend import)
+    return calculate_data_hash(json_string, algorithm=HashAlgorithm.SHA256)
 
 
 def update_config_hash(config_path: str, dry_run: bool = False) -> None:
@@ -100,7 +112,7 @@ def update_config_hash(config_path: str, dry_run: bool = False) -> None:
     new_hash = calculate_config_hash(config)
 
     # Display results
-    print(f"\n📊 Hash Comparison:")
+    print(f"\nHash Comparison:")
     if old_hash:
         print(f"   Old hash: {old_hash}")
         print(f"   New hash: {new_hash}")
@@ -114,27 +126,27 @@ def update_config_hash(config_path: str, dry_run: bool = False) -> None:
 
     # Update the config with new hash
     config["config_hash"] = {
-        "algorithm": "md5",
+        "algorithm": HashAlgorithm.SHA256.value,
         "hash": new_hash,
         "timestamp": datetime.now().isoformat()
     }
 
     if dry_run:
-        print(f"\n🔍 DRY RUN - No changes written to file")
+        print(f"\nDRY RUN - No changes written to file")
         print(f"   Would update config_hash section with:")
-        print(f"   - algorithm: md5")
+        print(f"   - algorithm: sha256")
         print(f"   - hash: {new_hash}")
         print(f"   - timestamp: {config['config_hash']['timestamp']}")
     else:
         # Write back to file
-        print(f"\n💾 Writing updated config back to: {config_path}")
+        print(f"\nWriting updated config back to: {config_path}")
         with open(config_file, 'w', encoding='utf-8') as f:
             yaml.dump(config, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
 
-        print(f"✅ Config hash updated successfully!")
+        print(f"Config hash updated successfully!")
 
         # Verify the update
-        print(f"\n🔍 Verifying update...")
+        print(f"\nVerifying update...")
         with open(config_file, 'r', encoding='utf-8') as f:
             verify_config = yaml.safe_load(f)
 

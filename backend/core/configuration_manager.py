@@ -5,7 +5,13 @@ from typing import Any, Optional, Dict
 from pathlib import Path
 
 import yaml
+
+from backend.utils import HashAlgorithm
 from backend.utils.utility import calculate_data_hash, copy_file_safe
+
+# Absolute path to the project root directory
+PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent.parent  # core > backend > project root
+CONFIG_DIR: Path = PROJECT_ROOT
 
 class ConfigurationManager:
     """
@@ -16,8 +22,8 @@ class ConfigurationManager:
     __instance: Optional['ConfigurationManager'] = None
     __lock = threading.Lock()
 
-    DEFAULT_CONFIG_PATH = Path("default-config.yaml")
-    CONFIG_PATH = Path("config.yaml")
+    DEFAULT_CONFIG_PATH: Path = Path(os.path.join(CONFIG_DIR, "default-config.yaml"))
+    CONFIG_PATH: Path = Path(os.path.join(CONFIG_DIR, "config.yaml"))
 
     def __new__(cls):
         if cls.__instance is None:
@@ -49,13 +55,13 @@ class ConfigurationManager:
 
     def _calculate_config_hash(self, config_dict: Dict[str, Any]) -> str:
         """
-        Calculate MD5 hash of configuration data (excluding hash field).
+        Calculate SHA256 hash of configuration data (excluding hash field).
 
         Args:
             config_dict: Configuration dictionary
 
         Returns:
-            Hex string of MD5 hash
+            Hex string of SHA256 hash
         """
         # Remove hash field if present
         config_copy = config_dict.copy()
@@ -65,8 +71,8 @@ class ConfigurationManager:
         import json
         json_string = json.dumps(config_copy, sort_keys=True)
 
-        # Calculate MD5 using utility function
-        return calculate_data_hash(json_string, algorithm="md5")
+        # Calculate SHA256 using utility function
+        return calculate_data_hash(json_string, algorithm=HashAlgorithm.SHA256)
 
     def _verify_config_integrity(self, config_dict: Dict[str, Any]) -> bool:
         """
@@ -93,7 +99,7 @@ class ConfigurationManager:
         if calculated_hash == stored_hash:
             from backend.utils.logging import LogManager
             LogManager.get().info(
-                f"Configuration integrity verified (MD5: {calculated_hash[:16]}...)",
+                f"Configuration integrity verified (SHA256: {calculated_hash[:16]}...)",
                 source="ConfigurationManager"
             )
             return True
@@ -236,7 +242,7 @@ class ConfigurationManager:
                 # Add hash to config
                 from datetime import datetime
                 config_to_save["config_hash"] = {
-                    "algorithm": "md5",
+                    "algorithm": HashAlgorithm.SHA256.value,
                     "hash": config_hash,
                     "timestamp": datetime.now().isoformat()
                 }
@@ -250,7 +256,7 @@ class ConfigurationManager:
 
                 from backend.utils.logging import LogManager
                 LogManager.get().info(
-                    f"Configuration saved to: {self._config_file_path} (MD5: {config_hash[:16]}...)",
+                    f"Configuration saved to: {self._config_file_path} (SHA256: {config_hash[:16]}...)",
                     source="ConfigurationManager"
                 )
                 return True
@@ -389,6 +395,19 @@ class ConfigurationManager:
         tasks = self.get_value("tasks", {})
         return [name for name, config in tasks.items() if config.get("enabled", False)]
 
+    # System Indexer Management
+    def is_system_indexer_enabled(self) -> bool:
+        """Check if system indexer is enabled in configuration"""
+        return self.get_value("system_indexer.enabled", default=True)
+
+    def enable_system_indexer(self, save: bool = True) -> bool:
+        """Enable system indexer"""
+        return self.set_value("system_indexer.enabled", True, save=save)
+
+    def disable_system_indexer(self, save: bool = True) -> bool:
+        """Disable system indexer"""
+        return self.set_value("system_indexer.enabled", False, save=save)
+
     # Logging Settings
     def get_log_level(self) -> int:
         """Get configured log level"""
@@ -449,9 +468,9 @@ class ConfigurationManager:
         from backend.utils.logging import LogManager
 
         try:
-            # Calculate hash of the executable (using MD5)
-            hashes = calculate_file_hashes(process_path, algorithms=["md5"])
-            if not hashes or not hashes.get("md5"):
+            # Calculate hash of the executable (using SHA256)
+            hashes = calculate_file_hashes(process_path, algorithms=[HashAlgorithm.SHA256])
+            if not hashes or not hashes.get(HashAlgorithm.SHA256):
                 LogManager.get().error(
                     f"Failed to calculate hash for {process_path}",
                     source="ConfigurationManager"
@@ -484,7 +503,7 @@ class ConfigurationManager:
                 process_entry = {
                     "name": process_name,
                     "path": process_path,
-                    "md5": hashes["md5"],
+                    "sha256": hashes[HashAlgorithm.SHA256],
                     "is_signed": sig_info.get("is_signed", False),
                     "signer": sig_info.get("signer"),
                     "added_at": None
@@ -497,7 +516,7 @@ class ConfigurationManager:
                 processes.append(process_entry)
 
                 LogManager.get().info(
-                    f"Added {process_name} to whitelist (MD5: {hashes['md5'][:16]}...)",
+                    f"Added {process_name} to whitelist (SHA256: {hashes['sha256'][:16]}...)",
                     source="ConfigurationManager"
                 )
 
@@ -584,12 +603,12 @@ class ConfigurationManager:
             elif isinstance(proc, dict):
                 if proc.get("name", "").lower() == process_name.lower():
                     # If path provided, verify hash
-                    if process_path and proc.get("md5"):
-                        calculated_hash = calculate_file_hash(process_path, "md5")
-                        if calculated_hash != proc.get("md5"):
+                    if process_path and proc.get(HashAlgorithm.SHA256.value):
+                        calculated_hash = calculate_file_hash(process_path, HashAlgorithm.SHA256)
+                        if calculated_hash != proc.get(HashAlgorithm.SHA256.value):
                             LogManager.get().warning(
                                 f"Hash mismatch for whitelisted process {process_name}!\n"
-                                f"  Expected: {proc.get('md5')[:32]}...\n"
+                                f"  Expected: {proc.get('sha256')[:32]}...\n"
                                 f"  Calculated: {calculated_hash[:32] if calculated_hash else 'N/A'}...",
                                 source="ConfigurationManager"
                             )
@@ -617,11 +636,11 @@ class ConfigurationManager:
                 result.append({
                     "name": proc.get("name"),
                     "path": proc.get("path"),
-                    "md5": proc.get("md5"),
+                    "sha256": proc.get(HashAlgorithm.SHA256.value),
                     "is_signed": proc.get("is_signed", False),
                     "signer": proc.get("signer"),
                     "added_at": proc.get("added_at"),
-                    "has_hash": bool(proc.get("md5"))
+                    "has_hash": bool(proc.get(HashAlgorithm.SHA256.value))
                 })
 
         return result

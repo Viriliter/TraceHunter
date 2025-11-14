@@ -50,6 +50,10 @@ export interface AppConfig {
     processes?: string[];
     directories?: string[];
   };
+  system_indexer?: {
+    enabled?: boolean;
+    description?: string;
+  };
   detection?: {
     entropy_threshold?: number;
     file_operation_threshold?: number;
@@ -130,4 +134,3 @@ export class ConfigService {
     );
   }
 }
-

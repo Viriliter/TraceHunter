@@ -26,6 +26,16 @@ class OS_PLATFORM(Enum):
     MACOS = 'MacOS'
     UNKNOWN = 'Unknown'
 
+class HashAlgorithm(Enum):
+    """Enum for supported hash algorithms."""
+    MD5 = 'md5'
+    SHA1 = 'sha1'
+    SHA256 = 'sha256'
+    SHA512 = 'sha512'
+
+    def __str__(self):
+        return self.value
+
 def timed(func):
     """
     Simple timing decorator (kept for backward compatibility).
@@ -190,27 +200,26 @@ def resolve_ppid(pid: int) -> Optional[int]:
     except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
         return None
 
-
-def calculate_file_hash(file_path: str, algorithm: str = "sha256") -> Optional[str]:
+def calculate_file_hash(file_path: str, algorithm: HashAlgorithm) -> Optional[str]:
     """
     Calculate hash of a file using specified algorithm.
 
     Args:
         file_path: Full path to the file
-        algorithm: Hash algorithm to use (md5, sha1, sha256, sha512)
+        algorithm: Hash algorithm to use (HashAlgorithm enum: MD5, SHA1, SHA256, SHA512)
 
     Returns:
         Hex string of the hash, or None if error occurs
     """
     try:
         # Create hash object based on algorithm
-        if algorithm.lower() == "md5":
+        if algorithm == HashAlgorithm.MD5:
             hasher = hashlib.md5()
-        elif algorithm.lower() == "sha1":
+        elif algorithm == HashAlgorithm.SHA1:
             hasher = hashlib.sha1()
-        elif algorithm.lower() == "sha256":
+        elif algorithm == HashAlgorithm.SHA256:
             hasher = hashlib.sha256()
-        elif algorithm.lower() == "sha512":
+        elif algorithm == HashAlgorithm.SHA512:
             hasher = hashlib.sha512()
         else:
             from backend.utils.logging import LogManager
@@ -249,40 +258,54 @@ def calculate_file_hash(file_path: str, algorithm: str = "sha256") -> Optional[s
         )
         return None
 
-
-def calculate_file_hashes(file_path: str, algorithms: list = None) -> Dict[str, Optional[str]]:
+def calculate_file_hashes(file_path: str, algorithms: List[HashAlgorithm]) -> dict[HashAlgorithm, None]:
     """
     Calculate multiple hashes for a file at once (more efficient than multiple calls).
+    Optimized with larger buffer size for faster processing.
 
     Args:
         file_path: Full path to the file
-        algorithms: List of algorithms to use (default: ["md5", "sha1", "sha256"])
+        algorithms: List of algorithms to use
 
     Returns:
         Dictionary mapping algorithm name to hash value
     """
-    if algorithms is None:
-        algorithms = ["md5", "sha1", "sha256"]
 
     try:
         # Create all hash objects
-        hashers = {}
+        hashers: Dict[HashAlgorithm, Any] = {}
         for algo in algorithms:
-            algo_lower = algo.lower()
-            if algo_lower == "md5":
-                hashers[algo_lower] = hashlib.md5()
-            elif algo_lower == "sha1":
-                hashers[algo_lower] = hashlib.sha1()
-            elif algo_lower == "sha256":
-                hashers[algo_lower] = hashlib.sha256()
-            elif algo_lower == "sha512":
-                hashers[algo_lower] = hashlib.sha512()
+            if algo == HashAlgorithm.MD5:
+                hashers[algo] = hashlib.md5()
+            elif algo == HashAlgorithm.SHA1:
+                hashers[algo] = hashlib.sha1()
+            elif algo == HashAlgorithm.SHA256:
+                hashers[algo] = hashlib.sha256()
+            elif algo == HashAlgorithm.SHA512:
+                hashers[algo] = hashlib.sha512()
 
-        # Read file once and update all hashers
-        with open(file_path, 'rb') as f:
-            while chunk := f.read(8192):  # 8KB chunks
-                for hasher in hashers.values():
-                    hasher.update(chunk)
+        # Get file size to determine optimal strategy
+        file_size = os.path.getsize(file_path)
+
+        # For files larger than 100MB, use memory-mapped files for better performance
+        # For smaller files, use buffered reading with larger chunks
+        if file_size > 100 * 1024 * 1024:  # 100MB
+            import mmap
+            with open(file_path, 'rb') as f:
+                # Memory-map the file for efficient large file processing
+                with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mmapped:
+                    # Process in 1MB chunks for optimal performance
+                    chunk_size = 1024 * 1024
+                    for i in range(0, file_size, chunk_size):
+                        chunk = mmapped[i:i + chunk_size]
+                        for hasher in hashers.values():
+                            hasher.update(chunk)
+        else:
+            # Read file once and update all hashers with larger buffer (256KB)
+            with open(file_path, 'rb') as f:
+                while chunk := f.read(262144):  # 256KB chunks (increased from 8KB)
+                    for hasher in hashers.values():
+                        hasher.update(chunk)
 
         # Return all hashes
         return {algo: hasher.hexdigest() for algo, hasher in hashers.items()}
@@ -301,7 +324,6 @@ def calculate_file_hashes(file_path: str, algorithms: list = None) -> Dict[str, 
             source="Utility"
         )
         return {algo: None for algo in algorithms}
-
 
 def verify_file_signature(file_path: str) -> Dict[str, any]:
     """Verify digital signature of an executable file on Windows (hardened against injection)."""
@@ -352,7 +374,6 @@ def verify_file_signature(file_path: str) -> Dict[str, any]:
         result["error"] = str(e)
     return result
 
-
 def is_file_signed(file_path: str) -> bool:
     """
     Quick check if a file is digitally signed (Windows only).
@@ -366,14 +387,14 @@ def is_file_signed(file_path: str) -> bool:
     sig_info = verify_file_signature(file_path)
     return sig_info.get("is_signed", False)
 
-def calculate_data_hash(data: str, algorithm: str = "md5") -> str:
+def calculate_data_hash(data: str, algorithm: HashAlgorithm) -> str:
     """
     Calculate hash of a string data using specified algorithm.
     Used primarily for configuration integrity checking.
 
     Args:
         data: String data to hash
-        algorithm: Hash algorithm to use (md5, sha1, sha256, sha512)
+        algorithm: Hash algorithm to use (HashAlgorithm: MD5, SHA1, SHA256, SHA512)
 
     Returns:
         Hex string of the hash
@@ -381,14 +402,15 @@ def calculate_data_hash(data: str, algorithm: str = "md5") -> str:
     Raises:
         ValueError: If unsupported algorithm is specified
     """
+
     # Create hash object based on algorithm
-    if algorithm.lower() == "md5":
+    if algorithm == HashAlgorithm.MD5:
         hasher = hashlib.md5()
-    elif algorithm.lower() == "sha1":
+    elif algorithm == HashAlgorithm.SHA1:
         hasher = hashlib.sha1()
-    elif algorithm.lower() == "sha256":
+    elif algorithm == HashAlgorithm.SHA256:
         hasher = hashlib.sha256()
-    elif algorithm.lower() == "sha512":
+    elif algorithm == HashAlgorithm.SHA512:
         hasher = hashlib.sha512()
     else:
         raise ValueError(f"Unsupported hash algorithm: {algorithm}")
@@ -472,7 +494,6 @@ def flatten_config_dict(data: Dict[str, Any], parent_key: str = "") -> List[Tupl
             items.append((new_key, v))
     return items
 
-
 def apply_config_updates(config_mgr, data: Dict[str, Any], save: bool = True) -> bool:
     """Apply flattened configuration updates to ConfigurationManager instance.
     Performs a single save at end if save=True.
@@ -489,11 +510,9 @@ def apply_config_updates(config_mgr, data: Dict[str, Any], save: bool = True) ->
         LogManager.get().error(f"apply_config_updates failed: {e}", source="Utility")
         return False
 
-
 def get_default_config_path() -> str:
     """Return absolute path of default-config.yaml."""
     return os.path.join(os.path.dirname(os.path.dirname(__file__)), 'default-config.yaml')
-
 
 def load_default_config() -> Optional[Dict[str, Any]]:
     """Load default YAML configuration; returns dict or None on failure."""
@@ -510,7 +529,6 @@ def load_default_config() -> Optional[Dict[str, Any]]:
         LogManager.get().error(f"Error loading default configuration: {e}", source="Utility")
     return None
 
-
 def reset_config_to_defaults(config_mgr) -> Tuple[bool, Optional[str]]:
     """Reset configuration manager values to defaults. Returns (success, error_message)."""
     defaults = load_default_config()
@@ -520,7 +538,6 @@ def reset_config_to_defaults(config_mgr) -> Tuple[bool, Optional[str]]:
     if not success:
         return False, "Failed to save configuration"
     return True, None
-
 
 def compute_monitor_status(monitor_name: str, is_running: bool, is_enabled: bool, status_data: Dict[str, Any] | None) -> Dict[str, Any]:
     """Derive monitor status dict with stale detection. Accepts None for status_data safely."""
@@ -557,7 +574,6 @@ def compute_monitor_status(monitor_name: str, is_running: bool, is_enabled: bool
         "last_update": last_update
     }
 
-
 def build_all_monitor_status(session_manager, task_manager, config_mgr) -> Dict[str, Any]:
     """Build status list and aggregate counts for all monitors (robust against None)."""
     monitor_list: List[Dict[str, Any]] = []
@@ -576,13 +592,11 @@ def build_all_monitor_status(session_manager, task_manager, config_mgr) -> Dict[
         "timestamp": datetime.now().isoformat()
     }
 
-
 def success_dict(**kwargs) -> Dict[str, Any]:
     """Standard success response dictionary wrapper adding success=True."""
     base = {"success": True}
     base.update(kwargs)
     return base
-
 
 def error_dict(error: str, **kwargs) -> Dict[str, Any]:
     """Standard error response dictionary wrapper adding success=False and error message."""

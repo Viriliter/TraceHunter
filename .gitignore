@@ -1,22 +1,73 @@
+# Python
 __pycache__/
-*.pyc
-*.pyo
-*.pyd
-.env
-venv/
-frontend/static/libs/
-frontend/static/fonts/
-backend/core/models/
-backend/monitors/__pycache__/
-logs/
-*.log
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
 
-/.idea
-/frontend/node_modules
-/frontend/dist
-/frontend/.angular
-frontend/package-lock.json
-/system_index.json
-config.yaml
-/*.md
-!README.md
+# Virtual Environment
+venv/
+env/
+.venv/
+ENV/
+env.bak/
+venv.bak/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Testing
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+coverage.xml
+*.cover
+.hypothesis/
+
+# Coverage Reports
+/reports/coverage/
+coverage.xml
+htmlcov/
+
+# pytest Cache
+.pytest_cache/
+test_system_index.json
+
+# Logs
+*.log
+logs/
+*.log.*
+
+# Application Specific
+quarantine/
+system_index.json
+.redis/
+
+
+# OS
+Thumbs.db
+desktop.ini
+

@@ -130,23 +130,23 @@ export class WebsocketService implements OnDestroy {
     });
 
     this.socket.on('initial_alerts', (alerts: any[]) => {
-      console.log('📋 Initial alerts loaded:', alerts.length);
+      console.log('Initial alerts loaded:', alerts.length);
       this.initialAlerts$.next(alerts);
     });
 
     // Monitor events
     this.socket.on('monitor_update', (monitor: any) => {
-      console.log('📊 Monitor update:', monitor.name);
+      console.log('Monitor update:', monitor.name);
       this.monitorUpdate$.next(monitor);
     });
 
     this.socket.on('monitor_event', (event: any) => {
-      console.log('🔍 Monitor event:', event.provider, '-', event.activity);
+      console.log('Monitor event:', event.provider, '-', event.activity);
       this.monitorEvent$.next(event);
     });
 
     this.socket.on('initial_monitors', (monitors: any[]) => {
-      console.log('📋 Initial monitors loaded:', monitors.length);
+      console.log('Initial monitors loaded:', monitors.length);
       this.initialMonitors$.next(monitors);
     });
 
@@ -157,7 +157,7 @@ export class WebsocketService implements OnDestroy {
 
     // Indexing progress events
     this.socket.on('indexing_progress', (progress: any) => {
-      console.log('📦 Indexing progress:', progress.progress + '%', '-', progress.operation);
+      console.log('Indexing progress:', progress.progress + '%', '-', progress.operation);
       this.indexingProgress$.next(progress);
     });
 
@@ -262,7 +262,7 @@ export class WebsocketService implements OnDestroy {
       }, 100);
     } else {
       // Reinitialize if socket is null
-      console.log('🔧 Reinitializing socket connection...');
+      console.log('Reinitializing socket connection...');
       this.initializeConnection();
     }
 

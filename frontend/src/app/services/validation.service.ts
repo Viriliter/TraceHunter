@@ -62,7 +62,7 @@ export interface WhitelistProcessResult {
   process?: {
     name: string;
     path: string;
-    md5: string;
+    sha256: string;
     is_signed: boolean;
     signer: string | null;
     added_at: string;
@@ -75,7 +75,7 @@ export interface WhitelistProcessesResult {
   processes: Array<{
     name: string;
     path: string;
-    md5: string;
+    sha256: string;
     is_signed: boolean;
     signer: string | null;
     added_at: string;
@@ -123,7 +123,7 @@ export class ValidationService {
   }
 
   /**
-   * Add process to whitelist with MD5 hash calculation
+   * Add process to whitelist with SHA256 hash calculation
    */
   addProcessToWhitelist(path: string): Observable<WhitelistProcessResult> {
     return this.http.post<WhitelistProcessResult>(`${this.apiUrl}/whitelist/process`, { path });

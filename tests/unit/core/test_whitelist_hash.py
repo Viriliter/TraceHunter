@@ -5,6 +5,8 @@ and saves it to the config file.
 import sys
 from pathlib import Path
 
+from backend.utils import HashAlgorithm
+
 # Add project root to path
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
@@ -13,7 +15,7 @@ from backend.core.configuration_manager import ConfigurationManager
 from backend.utils.logging import LogManager
 
 def test_add_process_with_hash():
-    """Test adding a process to whitelist with MD5 hash calculation"""
+    """Test adding a process to whitelist with SHA256 hash calculation"""
 
     # Get LogManager instance (it initializes itself)
     log_manager = LogManager.get()
@@ -26,7 +28,7 @@ def test_add_process_with_hash():
     test_process_path = r"C:\Windows\System32\notepad.exe"
 
     print(f"\n{'='*70}")
-    print(f"Testing: Add {test_process_name} to whitelist with MD5 hash")
+    print(f"Testing: Add {test_process_name} to whitelist with SHA256 hash")
     print(f"{'='*70}\n")
 
     # Check if path exists
@@ -68,18 +70,18 @@ def test_add_process_with_hash():
     print(f"\n📋 Details:")
     print(f"  Name:      {notepad_entry.get('name')}")
     print(f"  Path:      {notepad_entry.get('path')}")
-    print(f"  MD5:       {notepad_entry.get('md5', 'N/A')}")
+    print(f"  SHA256:    {notepad_entry.get('sha256', 'N/A')}")
     print(f"  Is Signed: {notepad_entry.get('is_signed', False)}")
     print(f"  Signer:    {notepad_entry.get('signer', 'N/A')}")
     print(f"  Added At:  {notepad_entry.get('added_at', 'N/A')}")
     print(f"  Has Hash:  {notepad_entry.get('has_hash', False)}")
 
     # Verify hash exists
-    if not notepad_entry.get("md5"):
-        print(f"\n❌ ERROR: No MD5 hash found for the process!")
+    if not notepad_entry.get(HashAlgorithm.SHA256.value):
+        print(f"\n❌ ERROR: No SHA256 hash found for the process!")
         return False
 
-    print(f"\n✅ MD5 hash verification successful!")
+    print(f"\n✅ SHA256 hash verification successful!")
 
     # Check if config file was saved
     config_path = Path("config.yaml")
@@ -105,11 +107,11 @@ def test_add_process_with_hash():
         print(f"\n❌ ERROR: Process not found in config.yaml!")
         return False
 
-    if not file_notepad.get("md5"):
-        print(f"\n❌ ERROR: MD5 hash not saved to config.yaml!")
+    if not file_notepad.get(HashAlgorithm.SHA256.value):
+        print(f"\n❌ ERROR: SHA256 hash not saved to config.yaml!")
         return False
 
-    print(f"✅ MD5 hash correctly saved to config.yaml!")
+    print(f"✅ SHA256 hash correctly saved to config.yaml!")
 
     print(f"\n{'='*70}")
     print(f"✅ ALL TESTS PASSED!")

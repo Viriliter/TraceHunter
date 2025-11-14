@@ -17,7 +17,12 @@ import { Subscription, interval } from 'rxjs';
           </svg>
         </div>
         
-        <h2>{{ complete ? '✅ System Ready' : 'Initializing System' }}</h2>
+        <h2>{{ complete ? 'System Ready' : 'Initializing System' }}</h2>
+        
+        <!-- Current Step Badge -->
+        <div class="step-badge" *ngIf="currentStep && !complete">
+          <span class="step-text">{{ currentStep }}</span>
+        </div>
         
         <div class="progress-bar">
           <div class="progress-fill" [style.width.%]="progress"></div>
@@ -26,7 +31,18 @@ import { Subscription, interval } from 'rxjs';
         <p class="progress-text">{{ progress.toFixed(0) }}%</p>
         <p class="operation-text">{{ currentOperation }}</p>
         
-        <div class="index-stats" *ngIf="indexCounts">
+        <div class="index-stats" *ngIf="stats && !complete">
+          <div class="stat-item" *ngIf="stats.total_folders > 0">
+            <span class="stat-value">{{ stats.total_folders }}</span>
+            <span class="stat-label">Folders</span>
+          </div>
+          <div class="stat-item" *ngIf="stats.total_executables > 0">
+            <span class="stat-value">{{ stats.total_executables }}</span>
+            <span class="stat-label">Total Executables</span>
+          </div>
+        </div>
+        
+        <div class="index-stats" *ngIf="indexCounts && complete">
           <div class="stat-item">
             <span class="stat-value">{{ indexCounts.processes }}</span>
             <span class="stat-label">Processes</span>
@@ -80,7 +96,7 @@ import { Subscription, interval } from 'rxjs';
       border: 2px solid rgba(59, 130, 246, 0.3);
       border-radius: 20px;
       padding: 40px;
-      max-width: 500px;
+      max-width: 600px;
       width: 90%;
       text-align: center;
       box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
@@ -124,8 +140,37 @@ import { Subscription, interval } from 'rxjs';
     h2 {
       color: #fff;
       font-size: 24px;
-      margin-bottom: 20px;
+      margin-bottom: 15px;
       font-weight: 600;
+    }
+
+    .step-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(59, 130, 246, 0.2);
+      border: 1px solid rgba(59, 130, 246, 0.4);
+      border-radius: 20px;
+      padding: 8px 20px;
+      margin-bottom: 20px;
+      animation: pulse 2s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.7; }
+    }
+
+    .step-icon {
+      font-size: 16px;
+    }
+
+    .step-text {
+      color: #3b82f6;
+      font-weight: 600;
+      font-size: 14px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
     }
 
     .progress-bar {
@@ -155,8 +200,36 @@ import { Subscription, interval } from 'rxjs';
     .operation-text {
       color: rgba(255, 255, 255, 0.7);
       font-size: 14px;
-      margin-bottom: 20px;
+      margin-bottom: 15px;
       min-height: 20px;
+      text-align: left;
+    }
+
+    .current-file {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      background: rgba(0, 0, 0, 0.3);
+      border-radius: 8px;
+      padding: 10px 15px;
+      margin: 15px 0;
+      border-left: 3px solid #3b82f6;
+    }
+
+    .file-icon {
+      font-size: 16px;
+      flex-shrink: 0;
+    }
+
+    .file-name {
+      color: rgba(255, 255, 255, 0.9);
+      font-size: 13px;
+      font-family: 'Courier New', monospace;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 400px;
     }
 
     .index-stats {
@@ -166,24 +239,27 @@ import { Subscription, interval } from 'rxjs';
       padding: 20px;
       background: rgba(0, 0, 0, 0.2);
       border-radius: 10px;
+      gap: 15px;
     }
 
     .stat-item {
       display: flex;
       flex-direction: column;
       gap: 5px;
+      flex: 1;
     }
 
     .stat-value {
       color: #3b82f6;
-      font-size: 24px;
+      font-size: 20px;
       font-weight: 700;
     }
 
     .stat-label {
       color: rgba(255, 255, 255, 0.6);
-      font-size: 12px;
+      font-size: 11px;
       text-transform: uppercase;
+      letter-spacing: 0.5px;
     }
 
     .info-text {
@@ -218,6 +294,9 @@ export class IndexingOverlayComponent implements OnInit, OnDestroy {
   showOverlay = false;
   progress = 0;
   currentOperation = 'Initializing...';
+  currentStep = '';
+  currentFile = '';
+  stats: any = null;
   indexCounts: any = null;
 
   private subscriptions: Subscription[] = [];
@@ -239,6 +318,9 @@ export class IndexingOverlayComponent implements OnInit, OnDestroy {
         this.complete = progress.complete;
         this.progress = progress.progress || 0;
         this.currentOperation = progress.operation || '';
+        this.currentStep = progress.step || '';
+        this.currentFile = progress.current_file || '';
+        this.stats = progress.stats || null;
         this.showOverlay = true;
 
         // Auto-hide overlay after 2 seconds when complete
@@ -275,6 +357,9 @@ export class IndexingOverlayComponent implements OnInit, OnDestroy {
             this.complete = response.complete;
             this.progress = response.progress || 0;
             this.currentOperation = response.current_operation || '';
+            this.currentStep = response.step || '';
+            this.currentFile = response.current_file || '';
+            this.stats = response.stats || null;
             this.indexCounts = response.index_counts;
 
             // Show overlay if indexing or not complete
@@ -293,4 +378,3 @@ export class IndexingOverlayComponent implements OnInit, OnDestroy {
     this.showOverlay = false;
   }
 }
-

@@ -61,6 +61,8 @@ whitelist:
   - C:\ProgramData\
   - C:\Device\
   - C:\Windows\Temp\
+system_indexer:
+  enabled: true
 detection:
   entropy_threshold: 7.0
   file_operation_threshold: 50
@@ -73,6 +75,6 @@ detection:
 response:
   auto_response_enabled: false
 config_hash:
-  algorithm: md5
-  hash: ec8b7eb26a3c1e155e7066ddf120e437
-  timestamp: '2025-11-09T21:05:36.857232'
+  algorithm: sha256
+  hash: 9de7efb7fa4bdef48f929567f9d4c60ba026b7883674b62e73c342faca312227
+  timestamp: '2025-11-15T00:00:00.631908'

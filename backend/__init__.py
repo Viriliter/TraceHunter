@@ -1,6 +1,7 @@
 import sys
 from concurrent.futures import ThreadPoolExecutor
 import signal
+from typing import Any
 
 from flask import Flask
 from flask_socketio import SocketIO
@@ -62,42 +63,54 @@ def run_async_tasks():
     # Set broker in SessionManager for task reinitialization
     SessionManager.get().set_broker(BROKER)
 
-    # Set broker in SystemIndexer for notifications
-    #SYSTEM_INDEXER.set_message_broker(BROKER)
+    # Set broker and task manager in SystemIndexer for notifications and shutdown detection
+    SYSTEM_INDEXER.set_message_broker(BROKER)
+    SYSTEM_INDEXER.set_task_manager(TASK_MANAGER)
 
-    # Check if system indexing is needed
-    if SYSTEM_INDEXER.needs_indexing():
-        LogManager.get().info("System indexing required. Starting indexing process...", source="INIT")
+    # Check if system indexing is enabled and needed
+    if ConfigurationManager.get().is_system_indexer_enabled():
+        if SYSTEM_INDEXER.needs_indexing():
+            LogManager.get().info("System indexing required. Starting indexing process...", source="INIT")
 
-        # Load existing index if available, otherwise perform full indexing
-        if not SYSTEM_INDEXER.load_index():
-            # Perform indexing in a blocking manner (before starting monitors)
-            # This ensures monitors don't start until indexing is complete
+            # Load existing index if available, otherwise perform full indexing
+            if not SYSTEM_INDEXER.load_index():
+                # Perform indexing in a blocking manner (before starting monitors)
+                # This ensures monitors don't start until indexing is complete
 
-            def on_progress(progress, operation):
-                """Callback to broadcast indexing progress via SocketIO"""
-                if SOCKETIO:
-                    try:
-                        SOCKETIO.emit('indexing_progress', {
-                            'progress': progress,
-                            'operation': operation,
-                            'complete': progress >= 100.0
-                        })
-                    except Exception as e:
-                        LogManager.get().error(f"Error broadcasting indexing progress: {e}", source="INIT")
+                def on_progress(progress: float, operation: str, step="", current_file="", stats: Any=None):
+                    """Callback to broadcast indexing progress via SocketIO"""
+                    if SOCKETIO:
+                        try:
+                            payload = {
+                                'progress': progress,
+                                'operation': operation,
+                                'step': step,
+                                'current_file': current_file,
+                                'complete': progress >= 100.0
+                            }
 
-            SYSTEM_INDEXER.add_progress_callback(on_progress)
+                            # Add statistics if provided
+                            if stats:
+                                payload['stats'] = stats
 
-            # Perform indexing
-            success = SYSTEM_INDEXER.perform_indexing()
+                            SOCKETIO.emit('indexing_progress', payload)
+                        except Exception as e:
+                            LogManager.get().error(f"Error broadcasting indexing progress: {e}", source="INIT")
 
-            if not success:
-                LogManager.get().error("System indexing failed. Continuing with startup...", source="INIT")
-            else:
-                LogManager.get().info("System indexing completed successfully.", source="INIT")
+                SYSTEM_INDEXER.add_progress_callback(on_progress)
+
+                # Perform indexing
+                success = SYSTEM_INDEXER.perform_indexing()
+
+                if not success:
+                    LogManager.get().error("System indexing failed. Continuing with startup...", source="INIT")
+                else:
+                    LogManager.get().info("System indexing completed successfully.", source="INIT")
+        else:
+            LogManager.get().info("System index already exists and is up to date.", source="INIT")
+            SYSTEM_INDEXER.load_index()
     else:
-        LogManager.get().info("System index already exists and is up to date.", source="INIT")
-        SYSTEM_INDEXER.load_index()
+        LogManager.get().info("System indexing is disabled in configuration. Skipping indexing process.", source="INIT")
 
     # Always-enabled core tasks (Handlers and Executors)
     core_tasks = {

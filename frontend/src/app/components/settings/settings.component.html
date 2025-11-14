@@ -51,6 +51,17 @@
 
         <div class="setting-item">
           <div class="setting-info">
+            <label class="setting-label">System Indexing on Startup</label>
+            <p class="setting-description">Perform system indexing on startup to establish baseline. Requires restart to take effect.</p>
+          </div>
+          <label class="toggle">
+            <input type="checkbox" [(ngModel)]="config.system_indexer!.enabled" [disabled]="!isSystemActive">
+            <span class="toggle-slider"></span>
+          </label>
+        </div>
+
+        <div class="setting-item">
+          <div class="setting-info">
             <label class="setting-label">Machine Learning</label>
             <p class="setting-description">Enable machine learning-based detection</p>
           </div>

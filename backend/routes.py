@@ -283,8 +283,27 @@ def get_top_active_processes():
 def get_indexing_status():
     try:
         indexer = SystemIndexer.get()
-        progress, operation = indexer.get_progress()
-        return jsonify(success_dict(indexing=indexer.is_indexing(), complete=indexer.is_complete(), progress=progress, current_operation=operation, needs_indexing=indexer.needs_indexing(), index_counts={"processes": indexer.get_indexed_count("processes"), "executables": indexer.get_indexed_count("executables"), "folders": indexer.get_indexed_count("folders")}))
+        detailed_progress = indexer.get_detailed_progress()
+
+        return jsonify(success_dict(
+            indexing=indexer.is_indexing(),
+            complete=indexer.is_complete(),
+            progress=detailed_progress['progress'],
+            current_operation=detailed_progress['operation'],
+            step=detailed_progress['step'],
+            current_file=detailed_progress['current_file'],
+            stats={
+                'total_executables': detailed_progress['total_executables'],
+                'hashed_executables': detailed_progress['hashed_executables'],
+                'total_folders': detailed_progress['total_folders']
+            },
+            needs_indexing=indexer.needs_indexing(),
+            index_counts={
+                "processes": indexer.get_indexed_count("processes"),
+                "executables": indexer.get_indexed_count("executables"),
+                "folders": indexer.get_indexed_count("folders")
+            }
+        ))
     except Exception as e:
         LogManager().error(f"Error fetching indexing status: {e}")
         return jsonify(error_dict(str(e))), 500
@@ -439,7 +458,7 @@ def add_process_to_whitelist():
         if success:
             processes = config.get_whitelisted_processes_details()
             added_process = next((proc for proc in processes if proc.get("name") == process_name), None)
-            return jsonify(success_dict(message=f"Process {process_name} added to whitelist with MD5 hash", process=added_process))
+            return jsonify(success_dict(message=f"Process {process_name} added to whitelist with SHA256 hash", process=added_process))
         return jsonify(error_dict("Failed to add process to whitelist")), 500
     except Exception as e:
         LogManager().error(f"Error adding process to whitelist: {e}")

@@ -1,5 +1,5 @@
 """
-Test the new whitelist API endpoints to verify MD5 hash calculation
+Test the new whitelist API endpoints to verify SHA256 hash calculation
 """
 import sys
 from pathlib import Path
@@ -39,16 +39,16 @@ def test_whitelist_endpoint():
             print(f"\n📋 Process Details:")
             print(f"  Name:      {process_data.get('name')}")
             print(f"  Path:      {process_data.get('path')}")
-            print(f"  MD5:       {process_data.get('md5')}")
+            print(f"  SHA256:    {process_data.get('sha256')}")
             print(f"  Is Signed: {process_data.get('is_signed')}")
             print(f"  Signer:    {process_data.get('signer')}")
             print(f"  Has Hash:  {process_data.get('has_hash')}")
 
-            if not process_data.get('md5'):
-                print(f"\n❌ ERROR: No MD5 hash in response!")
+            if not process_data.get('sha256'):
+                print(f"\n❌ ERROR: No SHA256 hash in response!")
                 return False
 
-            print(f"\n✅ MD5 hash present in response!")
+            print(f"\n✅ SHA256 hash present in response!")
 
             # Clean up - remove process
             print(f"\n🧹 Cleaning up...")

@@ -16,6 +16,7 @@ import { ValidationService, DirectoryEntry } from '../../services/validation.ser
 export class SettingsComponent implements OnInit, OnDestroy {
   config: AppConfig = {
     response: { auto_response_enabled: false },
+    system_indexer: { enabled: true },
     detection: {
       entropy_threshold: 7.0,
       file_operation_threshold: 50,
@@ -303,7 +304,7 @@ export class SettingsComponent implements OnInit, OnDestroy {
     const parts = [];
     if (process?.name) parts.push(`Name: ${process.name}`);
     if (process?.path) parts.push(`Path: ${process.path}`);
-    if (process?.md5) parts.push(`MD5: ${process.md5}`);
+    if (process?.sha256) parts.push(`sha256: ${process.sha256}`);
     if (process?.is_signed !== undefined) parts.push(`Signed: ${process.is_signed ? 'Yes' : 'No'}`);
     if (process?.signer) parts.push(`Signer: ${process.signer}`);
     return parts.join('\n');
@@ -468,11 +469,11 @@ export class SettingsComponent implements OnInit, OnDestroy {
     }
 
     if (this.browserType === 'process') {
-      // Use new API endpoint to add process with MD5 hash
+      // Use new API endpoint to add process with SHA256 hash
       this.validationService.addProcessToWhitelist(path).subscribe({
         next: (result) => {
           if (result.success) {
-            console.log('Process added with MD5 hash:', result.process?.md5);
+            console.log('Process added with SHA256 hash:', result.process?.sha256);
             this.saveMessage = `Process added successfully`;
             this.saveError = '';
             // Reload configuration to get updated whitelist
@@ -675,12 +676,12 @@ export class SettingsComponent implements OnInit, OnDestroy {
     // Try to obtain an absolute path (available in Electron via file.path). If unavailable, fall back.
     if (file.path) {
       const path = file.path as string;
-      // Use new API endpoint to add process with MD5 hash
+      // Use new API endpoint to add process with SHA256 hash
       this.validationService.addProcessToWhitelist(path).subscribe({
         next: (result) => {
           if (result.success) {
-            console.log('Process added with MD5 hash:', result.process?.md5);
-            this.saveMessage = `Process added successfully with MD5 hash`;
+            console.log('Process added with SHA256 hash:', result.process?.sha256);
+            this.saveMessage = `Process added successfully with SHA256 hash`;
             this.saveError = '';
             // Reload configuration to get updated whitelist
             this.loadSettings();

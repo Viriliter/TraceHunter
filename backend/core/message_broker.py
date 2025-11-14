@@ -273,8 +273,8 @@ class MessageBroker:
                     )
                     await asyncio.sleep(5)
                 else:
-                    # Stop was requested, exit
-                    break
+                    # Stop was requested, exit gracefully without error
+                    return
 
             except (RedisConnectionError, ConnectionRefusedError) as e:
                 retry_count += 1

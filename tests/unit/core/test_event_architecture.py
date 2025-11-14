@@ -345,7 +345,7 @@ def test_event_serialization_deserialization():
 
 if __name__ == "__main__":
     print("\n" + "=" * 60)
-    print("Testing Event Architecture (OVERVIEW.md compliance)")
+    print("Testing Event Architecture")
     print("=" * 60 + "\n")
 
     test_event_type_enum()
