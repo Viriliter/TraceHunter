@@ -65,7 +65,7 @@ logs/
 quarantine/
 system_index.json
 .redis/
-
+config.yaml
 
 # OS
 Thumbs.db
