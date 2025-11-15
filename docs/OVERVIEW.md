@@ -463,58 +463,88 @@ of ransomware activity. For example, a rule may specify that a high rate of file
 changes and network connections to known malicious IPs within a short time frame should trigger an alert.
 
 #### 2.1.2.1 Rule Category 1: Core Encryption & Sabotage
-##### 2.1.2.1.1: The "Blitzkrieg" Encryption `Thread Level: Critical`
+##### 2.1.2.1.1: Rapid File Encryption `Threat Level: Critical` `Rule ID: RFE-001`
 
-Description: Catches ransomware that encrypts files as fast as possible without prior system interaction.
+Description: Triggers when a process attempts to encrypt files extremely quickly—often with multi-threaded or 
+parallelized operations. Ransomware often performs high-speed encryption to maximize damage before detection. This rule 
+detects abnormal write patterns, rapid file transformations, and unusual bursts of cryptographic API use.
 
-    IF: A process (PID=X) performs >100 high-entropy file writes to diverse file extensions (e.g., .docx, .pdf, .jpg,  
+    IF: A process (PID=X) performs >10 high-entropy file writes to diverse file extensions (e.g., .docx, .pdf, .jpg,  
     .db) within a 60-second window.
     
     AND: The file write rate exceeds a threshold of 10 files/second sustained for 5 seconds.
+    
+    AND: Files span at least 3 different file extensions.
 
 CORRELATION: Real-time file system monitor data for PID=X.
 
 CONFIDENCE: CRITICAL
 
-MITIGATION: Immediate process termination and host isolation.
+SCORE: 95
 
-##### 2.1.2.1.2: The "Silent Preparation" `Thread Level: High`
+##### 2.1.2.1.2: Pre-Encryption Exfiltration `Threat Level: Critical` `Rule ID: PEE-002`
 
-Description: Detects the disabling of system recovery before any encryption begins, a major red flag.
+Description: Detects attempts to exfiltrate sensitive data before encryption, a hallmark of modern double-extortion 
+ransomware groups. The rule monitors large outbound data transmissions combined with suspicious file access activity. 
+If data leaves the system shortly before encryption spikes, the alert triggers.
 
-    IF: A process (PID=X) successfully executes a command to delete shadow copies (vssadmin delete shadows /all /quiet).
+    IF: A process (PID=X) is detected uploading a large volume of data (e.g., >100MB in 5 minutes) to an external IP 
+    not in a whitelist of cloud services.
+    
+    AND: Within a subsequent window (e.g., 10 minutes), the same process (PID=X) initiates high-entropy file writes.
+
+CORRELATION: Network egress monitoring -> File system encryption activity for the same PID=X.
+
+CONFIDENCE: CRITICAL
+
+SCORE: 90
+
+##### 2.1.2.1.3: Recovery System Tampering `Threat Level: High` `Rule ID: RST-003`
+
+Description: Identifies attempts to disable system recovery mechanisms such as shadow copies, backups, or Windows 
+Recovery configurations. Ransomware frequently destroys backup options to ensure victims cannot restore data. This is 
+often one of the earliest malicious steps taken before encryption begins.
+
+    IF: A process (PID=X) successfully executes a command to delete shadow copies (vssadmin delete shadows /all /quiet) 
+    or modifies backup/recovery settings.
     
     AND: Within the next 120 seconds, any process in its process tree (PID=X or its children) begins high-entropy file 
-    writes (Rule 1.1 pattern).
+    writes.
 
 CORRELATION: Process command-line monitoring -> Subsequent file activity from the process tree.
 
 CONFIDENCE: HIGH
 
-MITIGATION: Terminate the entire process tree and alert.
+SCORE: 85
 
-##### 2.1.2.1.3: The "Bootstrap & Destroy" `Thread Level: High`
+##### 2.1.2.1.4: Dropper Payload Execution `Threat Level: High` `Rule ID: DPE-004`
 
-Description: Catches staged ransomware where a dropper/unpacker process launches the real payload.
+Description: Detects a two-stage ransomware attack where a small loader or dropper launches a more destructive 
+encryption payload. The rule monitors suspicious parent-child process relationships, unpacking behavior, or unsigned 
+binaries delivered shortly before encryption starts. This helps catch advanced staged attacks.
 
     IF: A process (PID=X, e.g., a macro-enabled document) spawns a child process (PID=Y).
     
     AND: The child process (PID=Y) has no digital signature or is signed by an unknown publisher.
     
-    AND: Within 30 seconds, the child process (PID=Y) begins the "Blitzkrieg" pattern (Rule 1.1).
+    AND: Within 30 seconds, the child process (PID=Y) begins high-entropy file writes (>50 files).
 
 CORRELATION: Process ancestry -> Process image verification -> File system activity.
 
 CONFIDENCE: HIGH
 
+SCORE: 80
+
 #### 2.1.2.2 Rule Category 2: Defense Evasion & Stealth
-##### 2.1.2.2.1: The "Living Off the Land" (LotL) Ransomware `Thread Level: Medium-High`
+##### 2.1.2.2.1: The "Living Off the Land" (LotL) Tool Abuse `Threat Level: Medium-High` `Rule ID: LTA-014`
 
-Description: Detects ransomware that uses built-in system tools (like Windows PowerShell or bitsadmin) for malicious 
-purposes, making it harder to distinguish from admin activity.
+Description: Detects misuse of system-native tools such as PowerShell, certutil, vssadmin, wmic, or rundll32 for 
+malicious purposes. Ransomware often avoids custom binaries and instead uses built-in tools to evade signature-based 
+defenses. This rule is crucial for catching sophisticated "fileless" ransomware.
 
-    IF: A system utility process (powershell.exe, cmd.exe, wmic.exe, bcdedit.exe) is launched with a suspicious 
-    command-line (e.g., containing -EncodedCommand, Invoke-WebRequest, Delete Shadows, shadowcopy).
+    IF: A system utility process (powershell.exe, cmd.exe, wmic.exe, bcdedit.exe, certutil.exe, rundll32.exe) is 
+    launched with a suspicious command-line (e.g., containing -EncodedCommand, Invoke-WebRequest, Delete Shadows, 
+    shadowcopy).
     
     AND: The parent process is not a known admin tool (e.g., not explorer.exe for user-initiated) or comes from a 
     suspicious path (e.g., TEMP).
@@ -525,16 +555,21 @@ CORRELATION: Process ancestry & command-line analysis -> File system activity.
 
 CONFIDENCE: MEDIUM-HIGH (Prone to false positives, requires careful tuning).
 
-##### 2.1.2.2.2: The "Process Masquerading" `Thread Level: High`
+SCORE: 70
 
-Description: Catches ransomware that renames its executable to mimic a legitimate system process.
+##### 2.1.2.2.2: The "Process Identity Spoofing" `Threat Level: High` `Rule ID: PIS-005`
+
+Description: Catches malware disguising itself as legitimate system processes (e.g., svchost.exe, explorer.exe, 
+lsass.exe, csrss.exe). This technique is used heavily by ransomware to avoid security tools and blend into normal 
+process trees. The rule triggers on inconsistent file paths, mismatched signatures, or anomalous behavior for a 
+supposedly trusted process.
 
     IF: A process is observed with a name like lsass.exe, csrss.exe, or svchost.exe BUT is running from a non-standard 
     directory (e.g., C:\Users\Public\ or C:\Temp\).
     
     AND: This process performs any of the following:
     
-    Opens a large number of files for writing.
+    Opens a large number of files for writing (>10 file operations).
     
     Makes calls to cryptographic libraries (e.g., bcrypt.dll, advapi32.dll for CryptEncrypt).
 
@@ -542,9 +577,13 @@ CORRELATION: Process image path analysis -> File I/O & API monitoring.
 
 CONFIDENCE: HIGH
 
-##### 2.1.2.2.3: The "Timestomping" Indicator `Thread Level: Medium`
+SCORE: 80
 
-Description: Some ransomware modifies file timestamps to hide its tracks. This is a strong behavioral indicator.
+##### 2.1.2.2.3: The "File Timestamp Tampering" `Threat Level: Medium` `Rule ID: FTT-016`
+
+Description: Detects modifications to file timestamps intended to hide malicious activity or blend into legitimate file 
+histories. Timestomping is used to obscure ransomware's initial execution point. This rule helps track stealth attempts 
+during or after an attack.
 
     IF: A process (PID=X) modifies the LastWriteTime or CreationTime of a large number of files it is also writing to.
     
@@ -554,302 +593,272 @@ CORRELATION: File system metadata events -> File content events for the same PID
 
 CONFIDENCE: MEDIUM (Could be backup software, but highly suspicious in this context).
 
+SCORE: 60
+
 #### 2.1.2.3 Rule Category 3: Discovery & Lateral Movement
-##### 2.1.2.3.1: The "Reconnaissance before the Storm" `Thread Level: Medium`
+##### 2.1.2.3.1: Network Share Enumeration `Threat Level: High` `Rule ID: NSE-006`
 
-Description: Detects the common ransomware behavior of first enumerating files and network shares to understand the 
-scope of the attack.
+Description: Detects attempts to enumerate or mount network drives and shared folders. Many ransomware families 
+propagate by scanning for accessible SMB shares before encryption. This rule identifies unusual network traversal 
+patterns, excessive directory queries, or remote volume mappings.
 
-    IF: A process (PID=X) performs a high volume of FileOpen operations with Read access only, across many different  
-    drives and network shares.
+    IF: A process (PID=X) is observed accessing files on multiple network shares (>2 network paths accessed).
     
-    AND: Within 180 seconds, the same process (PID=X) or its child switches to a high volume of FileOpen with Write  
-    access and begins high-entropy writes.
+    AND: The same process (PID=X) is writing high-entropy data to both local user directories and these network shares 
+    simultaneously.
+    
+    OR: Process performs >20 directory enumerations across network paths.
+
+CORRELATION: File system monitor (path analysis) -> Entropy analysis -> Network activity for the same PID=X.
+
+CONFIDENCE: HIGH
+
+SCORE: 75
+
+##### 2.1.2.3.2: Multiport Probing Activity `Threat Level: High` `Rule ID: MPA-008`
+
+Description: Identifies rapid connection attempts across multiple ports or hosts—behavior consistent with reconnaissance 
+and lateral movement. Ransomware often scans the network to locate additional systems to infect. This rule looks for 
+bursty, sequential, or wide-range port probes.
+
+    IF: A process (PID=X) attempts connections to >10 different ports within 60 seconds.
+    
+    OR: Process attempts connections to >5 different hosts within 60 seconds.
+
+CORRELATION: Network connection monitoring -> Port/host diversity analysis for PID=X.
+
+CONFIDENCE: HIGH
+
+SCORE: 70
+
+##### 2.1.2.3.3: Filesystem Recon Activity `Threat Level: Medium-High` `Rule ID: FRA-015`
+
+Description: Identifies extensive directory enumeration, file scanning, and metadata collection before encryption. 
+Ransomware typically maps the file system to locate high-value data. This rule detects scanning behavior inconsistent 
+with normal user or application activity.
+
+    IF: A process (PID=X) performs a high volume of FileOpen operations with Read access only, across >20 different 
+    directories.
+    
+    AND: Within 180 seconds, the same process (PID=X) or its child switches to Write access and begins high-entropy 
+    writes.
 
 CORRELATION: File system read pattern -> File system write pattern for the same PID=X.
 
 CONFIDENCE: MEDIUM-HIGH
 
-##### 2.1.2.3.2: The "Network Spider" `Thread Level: High`
+SCORE: 65
 
-Description: Catches ransomware that encrypts network drives, which often requires first discovering them.
+#### 2.1.2.4 Rule Category 4: C2 & Network Communication
+##### 2.1.2.4.1: Malicious C2 Traffic `Threat Level: High` `Rule ID: MCT-007`
 
-    IF: A process (PID=X) is observed accessing files on multiple network shares (\\SERVER\Share1, \\SERVER\Share2).
+Description: Detects outbound connections to known malicious ports or suspicious external hosts commonly associated 
+with ransomware command-and-control infrastructure. The rule analyzes unusual connection patterns, uncommon ports, and 
+destination reputation. It's essential for catching ransomware communicating with operators.
+
+    IF: A process (PID=X) makes connections to suspicious ports (8080, 8443, 4444, 5555, 6666, 7777, 9999, 1337, 
+    31337).
     
-    AND: The same process (PID=X) is writing high-entropy data to both local user directories and these network shares 
-    simultaneously.
+    OR: Process makes >5 connections to the same suspicious port within 5 minutes.
 
-CORRELATION: File system monitor (path analysis) -> Entropy analysis for the same PID=X.
+CORRELATION: Network connection monitoring -> Port analysis -> Frequency analysis for PID=X.
 
 CONFIDENCE: HIGH
 
-#### 2.1.2.4 Rule Category 4: Impact & Extortion
-##### 2.1.2.4.1: The "Double Extortion" Fulfillment `Thread Level: Critical`
+SCORE: 85
 
-Description: The definitive rule for ransomware that steals data before encrypting.
+##### 2.1.2.4.2: Repeated Beacon Traffic `Threat Level: High` `Rule ID: RBT-009`
 
-    IF: A process (PID=X) is detected uploading a large volume of data (e.g., >100MB in 5 minutes) to an external IP not
-    in a whitelist of cloud services.
+Description: Detects repetitive, periodic communication to the same external IP or domain, a common behavior of 
+beaconing back to a command server. Beaconing often occurs before encryption or while waiting for operator instructions. 
+This rule highlights low-volume but high-frequency network activity.
+
+    IF: A process (PID=X) makes repeated connections to the same external IP/domain at regular intervals.
     
-    AND: Within a subsequent window (e.g., 10 minutes), the same process (PID=X) initiates a "Blitzkrieg" encryption 
-    pattern (Rule 1.1).
+    AND: Connection pattern shows periodicity (e.g., every 30-60 seconds) over at least 5 minutes.
 
-CORRELATION: Network egress monitoring -> File system encryption activity for the same PID=X.
+CORRELATION: Network connection monitoring -> Temporal pattern analysis for PID=X.
 
-CONFIDENCE: CRITICAL
+CONFIDENCE: HIGH
 
-##### 2.1.2.4.2: The "Ransom Note Deployment" `Thread Level: High`
+SCORE: 75
 
-Description: Detects the act of dropping the ransom note, which is a clear and final sign of ransomware.
+##### 2.1.2.4.3: Mass Data Exfiltration `Threat Level: High` `Rule ID: MDE-010`
 
-    IF: A process (PID=X) creates a file with a known ransom note name (e.g., README.txt, HOW_TO_DECRYPT.html, 
-    DECRYPT_INSTRUCTIONS) in multiple user directories.
+Description: Triggers when large volumes of data are transmitted externally outside normal patterns. Ransomware actors 
+often steal data before encryption to increase extortion leverage. This rule watches for unusual bandwidth spikes, rare 
+destinations, and high-frequency file read-and-send patterns.
+
+    IF: A process (PID=X) transmits >20MB of data to external IP addresses within 5 minutes.
+    
+    AND: Destination is not in approved cloud services whitelist.
+
+CORRELATION: Network egress monitoring -> Data volume analysis for PID=X.
+
+CONFIDENCE: HIGH
+
+SCORE: 85
+
+##### 2.1.2.4.4: Tor Connection Activity `Threat Level: High` `Rule ID: TCA-011`
+
+Description: Identifies attempts to connect to Tor nodes or initiate Tor client services. Ransomware frequently uses Tor 
+for anonymized communication with operators or exfiltration servers. This rule covers both direct Tor protocol detection 
+and known Tor gateway endpoints.
+
+    IF: A process (PID=X) attempts to connect to known Tor entry nodes or Tor network ports (9001, 9030, 9050, 9051).
+    
+    OR: Process launches tor.exe or similar Tor client executable.
+
+CORRELATION: Network connection monitoring -> Tor node database lookup for PID=X.
+
+CONFIDENCE: HIGH
+
+SCORE: 70
+
+#### 2.1.2.5 Rule Category 5: Impact & Extortion
+##### 2.1.2.5.1: Ransom Note Creation `Threat Level: Critical` `Rule ID: RNC-012`
+
+Description: Flags creation of ransom note files across the file system (e.g., README.txt, HOW_TO_RECOVER_FILES.html). 
+The sudden appearance of multiple identical ransom messages is a strong indicator of active encryption. This rule often 
+triggers late in the attack chain but confirms infection.
+
+    IF: A process (PID=X) creates files with known ransom note names (README.txt, HOW_TO_DECRYPT.html, 
+    DECRYPT_INSTRUCTIONS.txt, etc.) in multiple directories (>3 locations).
     
     AND: The same process (PID=X) is currently or was recently performing high-entropy file writes.
 
 CORRELATION: File system creation events (specific filenames) -> Entropy analysis for the same PID=X.
 
-CONFIDENCE: HIGH (This is often the last event before the user sees the ransom demand).
+CONFIDENCE: CRITICAL
 
-##### 2.1.2.4.3: The "Wallpaper Change" `Thread Level: High`
+SCORE: 95
 
-Description: Catches ransomware that changes the desktop wallpaper to display the ransom note.
+##### 2.1.2.5.2: Desktop Wallpaper Modification `Threat Level: High` `Rule ID: DWM-013`
+
+Description: Detects unauthorized changes to desktop wallpaper, commonly used by ransomware to display ransom demands. 
+Since few legitimate applications change wallpaper at scale, this is an important behavioral indicator during the 
+extortion phase.
 
     IF: A process (PID=X) modifies the Windows registry key for the desktop wallpaper 
-    (e.g., HKEY_CURRENT_USER\Control Panel\Desktop\Wallpaper).
+    (HKEY_CURRENT_USER\Control Panel\Desktop\Wallpaper).
     
     OR: Writes a file to the system wallpaper directory.
     
     AND: The same process (PID=X) has a high risk score from other file/process activities.
 
-CORRELATION: Registry monitoring -> Existing SuspiciousProcessContext for PID=X.
+CORRELATION: Registry monitoring -> File system activity -> Existing risk score for PID=X.
 
 CONFIDENCE: HIGH
 
-#### 2.1.2.5 Rule Category 5: Behavioral Anomalies
-N/A
+SCORE: 75
 
-### 2.1.2 Rule Weights and Scoring
+#### 2.1.2.6 Rule Category 6: Behavioral Anomalies & Anti-Forensics
+##### 2.1.2.6.1: Unsigned Child Process Spawn `Threat Level: Low` `Rule ID: UCPS-017`
+
+Description: Triggers when a trusted or signed parent process spawns an unsigned child binary, which may indicate 
+compromise or process injection. This behavior is frequently used by malware loaders or droppers. It's a weak but 
+valuable precursor indicator.
+
+    IF: A trusted/signed parent process (PID=X) spawns a child process (PID=Y).
+    
+    AND: The child process (PID=Y) has no digital signature or is unsigned.
+
+CORRELATION: Process ancestry -> Digital signature verification for parent and child.
+
+CONFIDENCE: LOW
+
+SCORE: 45
+
+##### 2.1.2.6.2: Suspicious External Connection `Threat Level: Low` `Rule ID: SEC-018`
+
+Description: Flags outbound connections to unclassified, low-reputation, or rare IP addresses. While this activity may 
+be benign, it's often associated with malware callback attempts. Useful as an early anomaly indicator.
+
+    IF: A process (PID=X) makes outbound connections to IP addresses not in the known-good whitelist.
+    
+    AND: Destination has low reputation score or is classified as suspicious.
+
+CORRELATION: Network connection monitoring -> IP reputation database lookup for PID=X.
+
+CONFIDENCE: LOW
+
+SCORE: 40
+
+### 2.1.3 Rule Weights and Scoring
 Each correlation rule is assigned a weight based on its confidence level and potential impact. The `DetectionEngine`
 calculates a cumulative score for each process based on the rules it triggers. If the score exceeds a predefined 
 threshold, an alert is generated.
 
-- Critical Indicators (Score +100): "Blitzkrieg" encryption, "Double Extortion" pattern.
-- High Indicators (Score +50): Shadow Copy Deletion, Ransom Note Deployment, Network Spider.
-- Medium Indicators (Score +25): LotL behavior, Timestomping, Reconnaissance.
-- Low Indicators (Score +10): Unsigned child process, connection to unknown IP.
+**Score Distribution by Rule:**
 
-## 2.2 Decision Tree
-The `DetectionEngine` employs a decision tree model to evaluate the aggregated events. Each node in the tree represents 
-a specific condition or threshold related to ransomware behavior. The engine traverses the tree based on the 
-characteristics of the incoming events, ultimately leading to a decision on whether to generate an alert. The received 
-events stored in the event store according to process id defined in the event payload. Decision tree rates the severity 
-of the incoming activities based on the number and type of correlated events. Rating performed using a scoring system 
-where each type of suspicious activity is assigned a weight. The cumulative score determines the overall severity level 
-of the alert (e.g., Low, Medium, High).
+- **Critical Indicators (Score 90-95):**
+  - RFE-001: Rapid File Encryption (95)
+  - PEE-002: Pre-Encryption Exfiltration (90)
+  - RNC-012: Ransom Note Creation (95)
 
-## 2.3 Alert Generation
-When the detection logic identifies a pattern of behavior indicative of ransomware activity, an alert is generated. The
-alert includes details about the involved processes, the nature of the suspicious activity, and references to the
-related events that contributed to the detection. Generated alerts are then forwarded to the `AlertHandler` for system 
-notification and logging.
+- **High Indicators (Score 70-85):**
+  - RST-003: Recovery System Tampering (85)
+  - DPE-004: Dropper Payload Execution (80)
+  - PIS-005: Process Identity Spoofing (80)
+  - NSE-006: Network Share Enumeration (75)
+  - MCT-007: Malicious C2 Traffic (85)
+  - MPA-008: Multiport Probing Activity (70)
+  - RBT-009: Repeated Beacon Traffic (75)
+  - MDE-010: Mass Data Exfiltration (85)
+  - TCA-011: Tor Connection Activity (70)
+  - DWM-013: Desktop Wallpaper Modification (75)
 
-## 2.4 Alert Handling
-`AlertHandler` is responsible for managing the lifecycle of alerts, including storage, notification, and escalation as 
-needed. `AlertHandler` categorizes alerts based on their severity and type. According to the severity level, it 
-determines the appropriate response actions. For example, high-severity alerts may trigger immediate automated 
-responses, while low-severity alerts may be logged for further analysis. For alerts that require immediate attention, 
-the `AlertHandler` forwards them to the `Executor` component for automated response actions. On the other hand, 
-lower-severity alerts are logged for record-keeping and further analysis. Additionally, all alerts are forwarded to 
-frontend systems via the `Router` component for visualization and monitoring by users.
+- **Medium Indicators (Score 60-70):**
+  - LTA-014: LOTL Tool Abuse (70)
+  - FRA-015: Filesystem Recon Activity (65)
+  - FTT-016: File Timestamp Tampering (60)
 
-## 2.5 Automated Responses
-The `Executor` component receives high-severity alerts from the `AlertHandler` and initiates predefined automated 
-response actions based on the severity and nature of the detected ransomware activity. These actions may include 
-isolating the affected system, terminating malicious processes, or blocking network connections to prevent further 
-spread of the ransomware.
+- **Low Indicators (Score 40-45):**
+  - UCPS-017: Unsigned Child Process Spawn (45)
+  - SEC-018: Suspicious External Connection (40)
 
-### 2.5.1 Response Action Definition
-Each automated response action is defined with specific criteria, including the conditions under which it should be
-triggered, the steps to be taken, and any necessary parameters.
-
-- Level 1: Process Containment
-
-    Process Termination: Kill the malicious process and its entire process tree
-    
-    File Quarantine: Isolate the malicious executable and related files
-    
-    Memory Dump: Capture process memory for forensic analysis
-
-- Level 2: Network Containment
-
-    Process Network Block: Block all network access for the specific process
-    
-    Host Firewall Rules: Add temporary firewall rules to block outbound connections
-    
-    VLAN Isolation: Move host to isolated network segment via API call to network controller
-
-- Level 3: Host Isolation
-
-    Full Network Disconnect: Disable network interfaces completely
-    
-    User Session Lock: Lock the user session to prevent further interaction
-    
-    Admin Alert & Handoff: Escalate to human security team with full context
+**Severity Thresholds:**
+- Critical Alert: Cumulative score ≥ 90
+- High Alert: Cumulative score ≥ 70
+- Medium Alert: Cumulative score ≥ 50
+- Low Alert: Cumulative score ≥ 30
 
 ### 2.5.2 Rule-to-Response Mapping Matrix
 
-| Rule                  | Confidence   | Primary Action                         | Secondary Action                 | Tertiary Action            | Notes                                |
-|-----------------------|--------------|----------------------------------------|----------------------------------|----------------------------|--------------------------------------|
-| Blitzkrieg Encryption | CRITICAL     | Immediate Process Termination          | Full Host Isolation              | Memory dump & alert        | No delay - maximum damage prevention |
-| Silent Preparation    | HIGH         | Terminate Process Tree                 | Block network for process tree   | Alert admin                | Preemptive before encryption starts  |
-| Bootstrap & Destroy   | HIGH         | Terminate Child Process + Parent       | Quarantine both executables      | Block network              | Stop the entire attack chain         |
-| LotL Ransomware       | MEDIUM-HIGH  | Terminate Process                      | Log detailed command-line        | Alert for review           | Caution with system tools            |
-| Process Masquerading  | HIGH         | Immediate Termination                  | File quarantine                  | Block image from executing | Definite malicious process           |
-| Timestomping          | MEDIUM       | Terminate Process                      | Alert admin                      | Continue monitoring        | Combined with other indicators       |
-| Reconnaissance        | MEDIUM       | Alert & Monitor                        | Increase process monitoring      | No termination yet         | Wait for follow-on activity          |
-| Network Spider        | HIGH         | Terminate Process                      | Block network shares for user    | Alert admin                | Prevent lateral encryption           |
-| Double Extortion      | CRITICAL     | Immediate Termination + Host Isolation | Block external IPs               | Memory dump                | Critical data theft detected         |
-| Ransom Note           | HIGH         | Terminate Process                      | Restore from backup if available | Full host scan             | Attack is complete - damage control  |
-| Wallpaper Change      | HIGH         | Terminate Process                      | Session lock                     | Alert admin                | User is about to see ransom demand   |
-| Statistical Anomaly   | MEDIUM-HIGH  | Terminate if score >75                 | Alert admin                      | Increase monitoring        | False positives possible             |
+| Rule ID   | Rule Name                          | Confidence   | Score | Primary Action                         | Secondary Action                 | Tertiary Action            | Notes                                |
+|-----------|------------------------------------|--------------|-------|----------------------------------------|----------------------------------|----------------------------|--------------------------------------|
+| RFE-001   | Rapid File Encryption              | CRITICAL     | 95    | Immediate Process Termination          | Full Host Isolation              | Memory dump & alert        | No delay - maximum damage prevention |
+| PEE-002   | Pre-Encryption Exfiltration        | CRITICAL     | 90    | Immediate Termination + Host Isolation | Block external IPs               | Memory dump                | Critical data theft detected         |
+| RST-003   | Recovery System Tampering          | HIGH         | 85    | Terminate Process Tree                 | Block network for process tree   | Alert admin                | Preemptive before encryption starts  |
+| DPE-004   | Dropper Payload Execution          | HIGH         | 80    | Terminate Child Process + Parent       | Quarantine both executables      | Block network              | Stop the entire attack chain         |
+| PIS-005   | Process Identity Spoofing          | HIGH         | 80    | Immediate Termination                  | File quarantine                  | Block image from executing | Definite malicious process           |
+| NSE-006   | Network Share Enumeration          | HIGH         | 75    | Terminate Process                      | Block network shares for user    | Alert admin                | Prevent lateral encryption           |
+| MCT-007   | Malicious C2 Traffic               | HIGH         | 85    | Terminate Process                      | Block suspicious IPs/ports       | Alert admin                | Prevent C2 communication             |
+| MPA-008   | Multiport Probing Activity         | HIGH         | 70    | Terminate Process                      | Block network access             | Alert admin                | Stop network reconnaissance          |
+| RBT-009   | Repeated Beacon Traffic            | HIGH         | 75    | Terminate Process                      | Block destination IP             | Alert admin                | Stop command server communication    |
+| MDE-010   | Mass Data Exfiltration             | HIGH         | 85    | Immediate Termination + Host Isolation | Block external IPs               | Memory dump                | Critical data theft detected         |
+| TCA-011   | Tor Connection Activity            | HIGH         | 70    | Terminate Process                      | Block Tor nodes                  | Alert admin                | Prevent anonymous communication      |
+| RNC-012   | Ransom Note Creation               | CRITICAL     | 95    | Terminate Process                      | Restore from backup if available | Full host scan             | Attack is complete - damage control  |
+| DWM-013   | Desktop Wallpaper Modification     | HIGH         | 75    | Terminate Process                      | Session lock                     | Alert admin                | User is about to see ransom demand   |
+| LTA-014   | LOTL Tool Abuse                    | MEDIUM-HIGH  | 70    | Terminate Process                      | Log detailed command-line        | Alert for review           | Caution with system tools            |
+| FRA-015   | Filesystem Recon Activity          | MEDIUM-HIGH  | 65    | Alert & Monitor                        | Increase process monitoring      | No termination yet         | Wait for follow-on activity          |
+| FTT-016   | File Timestamp Tampering           | MEDIUM       | 60    | Terminate Process                      | Alert admin                      | Continue monitoring        | Combined with other indicators       |
+| UCPS-017  | Unsigned Child Process Spawn       | LOW          | 45    | Alert Only                             | Monitor parent and child         | Log for analysis           | Weak indicator - needs correlation   |
+| SEC-018   | Suspicious External Connection     | LOW          | 40    | Alert Only                             | Log connection details           | Monitor process            | Early anomaly indicator              |
 
-### 2.5.3 Technical implementation of Automated Responses
-The following code snippets illustrate key components of the automated response implementations. They are not
-complete applications but serve to demonstrate the core logic and structure of the response actions.
+**Response Action Definitions:**
 
-#### 2.5.3.1 Process Termination Implementation
-```python
-class MitigationEngine:
-    def terminate_process_tree(self, pid: int):
-        """Terminate a process and all its children recursively"""
-        try:
-            # Get all child processes
-            child_pids = self.get_child_processes(pid)
-            
-            # Terminate children first (bottom-up)
-            for child_pid in child_pids:
-                self.terminate_process_tree(child_pid)
-            
-            # Terminate the main process
-            os.kill(pid, signal.SIGTERM)
-            
-            # Force kill if not terminated in 2 seconds
-            time.sleep(2)
-            if self.process_exists(pid):
-                os.kill(pid, signal.SIGKILL)
-                
-            self.logger.info(f"Terminated process tree rooted at PID {pid}")
-            
-        except Exception as e:
-            self.logger.error(f"Failed to terminate process tree {pid}: {e}")
-            raise
-```
-#### 2.5.2 Network Isolation Implementation
-```python
-    def isolate_host_network(self):
-        """Completely disconnect host from network"""
-        try:
-            # Platform-specific network disable commands
-            if platform.system() == "Windows":
-                subprocess.run(["netsh", "interface", "set", "interface", "Ethernet", "admin=disable"], check=True)
-            elif platform.system() == "Linux":
-                subprocess.run(["ip", "link", "set", "eth0", "down"], check=True)
-            
-            # Block via local firewall as backup
-            self.block_all_traffic_firewall()
-            
-            self.logger.critical("Host network isolation completed")
-            
-        except Exception as e:
-            self.logger.error(f"Network isolation failed: {e}")
-            # Fallback: use higher-privilege methods or alert for manual intervention
-```
-
-#### 2.5.3 Response Orchestration Engine
-```python
-class ResponseOrchestrator:
-    def __init__(self):
-        self.mitigation = MitigationEngine()
-        self.alert_system = AlertSystem()
-        self.whitelist = self.load_whitelist()
-    
-    def execute_response(self, alert: Alert):
-        """Main response decision and execution function"""
-        
-        # Check whitelist to prevent false positive damage
-        if self.is_whitelisted(alert.process_name, alert.process_path):
-            self.logger.warning(f"Whitelisted process triggered alert: {alert.process_name}")
-            return
-        
-        response_plan = self.get_response_plan(alert.rule_id, alert.confidence)
-        
-        # Execute primary action
-        if response_plan.primary_action == "TERMINATE_PROCESS":
-            self.mitigation.terminate_process_tree(alert.pid)
-            
-        elif response_plan.primary_action == "TERMINATE_PROCESS_TREE":
-            self.mitigation.terminate_process_tree(alert.parent_pid or alert.pid)
-            
-        elif response_plan.primary_action == "HOST_ISOLATION":
-            self.mitigation.isolate_host_network()
-            
-        elif response_plan.primary_action == "ALERT_ONLY":
-            self.alert_system.send_alert(alert)
-        
-        # Execute secondary action after primary
-        if response_plan.secondary_action == "BLOCK_NETWORK":
-            self.mitigation.block_process_network(alert.pid)
-            
-        elif response_plan.secondary_action == "QUARANTINE_FILES":
-            self.mitigation.quarantine_malicious_files(alert.pid)
-            
-        elif response_plan.secondary_action == "MEMORY_DUMP":
-            self.mitigation.capture_process_memory(alert.pid)
-        
-        # Log all actions for audit
-        self.log_response_actions(alert, response_plan)
-        
-        # Send comprehensive alert to security team
-        self.alert_system.send_incident_report(alert, response_plan)
-```
-
-### 2.5.4 Response Execution Flow
-```plaintext
-[Detection Triggered]
-        ↓
-[Check Process Whitelist] → If whitelisted → [Log & Continue Monitoring]
-        ↓
-[Determine Confidence Level & Rule Type]
-        ↓
-[Execute Primary Action Based on Matrix]
-        ↓
-[Execute Secondary Action]
-        ↓
-[Execute Tertiary Action if needed]
-        ↓
-[Log All Actions & Send Alert]
-        ↓
-[Update Host Risk Score]
-        ↓
-[Continue Enhanced Monitoring]
-```
-
-### 2.5.5 Safety Measures and False Positive Prevention
-To prevent false positives from causing unnecessary disruptions, the `ResponseOrchestrator` includes safety checks such 
-as whitelisting known good processes and requiring multiple high-confidence indicators before executing disruptive 
-actions. To prevent false positives from causing unnecessary disruptions, for high-impact actions like host isolation, 
-the system requires multiple high-confidence indicators from at least TWO different rule categories before proceeding.
-
-- `Process Whitelist` Critical system processes and approved applications
-- `User Acknowledgment` For medium-confidence alerts, prompt user for confirmation (if time permits)
-- `Rollback Capability` Ability to reverse network blocks and restore quarantined files
-
-# 3. MONITORING AND MAINTENANCE
-The event architecture includes monitoring and maintenance components to ensure the reliability and performance of the 
-ransomware detection system. This includes health checks, performance metrics, and alerting for system anomalies.
-
-## 3.1 Health Monitoring
-The system continuously monitors the health of each component, including event providers, handlers, and the detection 
-engine. `watchdog` processes periodically check the status of each component and generate `SYSTEM` events if any issues 
-are detected, such as component failures or performance degradation.
+- **Immediate Process Termination**: Kill the malicious process immediately using SIGTERM/SIGKILL
+- **Terminate Process Tree**: Recursively terminate process and all children (bottom-up)
+- **Terminate Child Process + Parent**: Kill both parent dropper and child payload processes
+- **Full Host Isolation**: Disable all network interfaces completely
+- **Block Network Access**: Add firewall rules to block all connections for specific process
+- **Block External IPs**: Block connections to specific external IP addresses
+- **Block Suspicious IPs/Ports**: Block access to known malicious ports and destinations
+- **Block Network Shares**: Restrict user access to network shares
+- **Quarantine**: Move executable files to quarantine directory for forensic analysis
+- **Memory Dump**: Capture process memory before termination for investigation
+- **Session Lock**: Lock user session to prevent further interaction
+- **Alert Admin**: Send high-priority notification to security team
+- **Alert & Monitor**: Log alert and increase monitoring without termination
+- **Alert Only**: Generate alert without taking action (for low-confidence rules)

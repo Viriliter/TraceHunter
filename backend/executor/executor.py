@@ -42,13 +42,13 @@ class ResponseOrchestrator:
         """Build the rule-to-response mapping matrix."""
         return {
             # Critical Rules
-            DetectionRuleEnum.BLITZKRIEG_ENCRYPTION.rule_name: ResponsePlan(
+            DetectionRuleEnum.RAPID_FILE_ENCRYPTION.rule_name: ResponsePlan(
                 primary_action="TERMINATE_PROCESS",
                 secondary_action="HOST_ISOLATION",
                 tertiary_action="MEMORY_DUMP",
                 notes="No delay - maximum damage prevention"
             ),
-            DetectionRuleEnum.DOUBLE_EXTORTION.rule_name: ResponsePlan(
+            DetectionRuleEnum.PRE_ENCRYPTION_EXFILTRATION.rule_name: ResponsePlan(
                 primary_action="TERMINATE_PROCESS_AND_ISOLATE",
                 secondary_action="BLOCK_EXTERNAL_IPS",
                 tertiary_action="MEMORY_DUMP",
@@ -56,37 +56,67 @@ class ResponseOrchestrator:
             ),
 
             # High Severity Rules
-            DetectionRuleEnum.SILENT_PREPARATION.rule_name: ResponsePlan(
+            DetectionRuleEnum.RECOVERY_SYSTEM_TAMPERING.rule_name: ResponsePlan(
                 primary_action="TERMINATE_PROCESS_TREE",
                 secondary_action="BLOCK_NETWORK",
                 tertiary_action="ALERT_ADMIN",
                 notes="Preemptive before encryption starts"
             ),
-            DetectionRuleEnum.BOOTSTRAP_DESTROY.rule_name: ResponsePlan(
+            DetectionRuleEnum.DROPPER_PAYLOAD_EXECUTION.rule_name: ResponsePlan(
                 primary_action="TERMINATE_PROCESS_TREE",
                 secondary_action="QUARANTINE_FILES",
                 tertiary_action="BLOCK_NETWORK",
                 notes="Stop the entire attack chain"
             ),
-            DetectionRuleEnum.PROCESS_MASQUERADING.rule_name: ResponsePlan(
+            DetectionRuleEnum.PROCESS_IDENTITY_SPOOFING.rule_name: ResponsePlan(
                 primary_action="TERMINATE_PROCESS",
                 secondary_action="QUARANTINE_FILES",
                 tertiary_action="BLOCK_EXECUTION",
                 notes="Definite malicious process"
             ),
-            DetectionRuleEnum.NETWORK_SPIDER.rule_name: ResponsePlan(
+            DetectionRuleEnum.NETWORK_SHARE_ENUMERATION.rule_name: ResponsePlan(
                 primary_action="TERMINATE_PROCESS",
                 secondary_action="BLOCK_NETWORK_SHARES",
                 tertiary_action="ALERT_ADMIN",
                 notes="Prevent lateral encryption"
             ),
-            DetectionRuleEnum.RANSOM_NOTE_DEPLOYMENT.rule_name: ResponsePlan(
+            DetectionRuleEnum.MALICIOUS_C2_TRAFFIC.rule_name: ResponsePlan(
+                primary_action="TERMINATE_PROCESS",
+                secondary_action="BLOCK_EXTERNAL_IPS",
+                tertiary_action="ALERT_ADMIN",
+                notes="Cut off C2 communication"
+            ),
+            DetectionRuleEnum.MULTIPORT_PROBING_ACTIVITY.rule_name: ResponsePlan(
+                primary_action="TERMINATE_PROCESS",
+                secondary_action="BLOCK_NETWORK",
+                tertiary_action="ALERT_ADMIN",
+                notes="Stop reconnaissance activity"
+            ),
+            DetectionRuleEnum.REPEATED_BEACON_TRAFFIC.rule_name: ResponsePlan(
+                primary_action="TERMINATE_PROCESS",
+                secondary_action="BLOCK_EXTERNAL_IPS",
+                tertiary_action="ALERT_ADMIN",
+                notes="Stop beaconing to C2"
+            ),
+            DetectionRuleEnum.MASS_DATA_EXFILTRATION.rule_name: ResponsePlan(
+                primary_action="TERMINATE_PROCESS",
+                secondary_action="BLOCK_EXTERNAL_IPS",
+                tertiary_action="MEMORY_DUMP",
+                notes="Stop data exfiltration immediately"
+            ),
+            DetectionRuleEnum.TOR_CONNECTION_ACTIVITY.rule_name: ResponsePlan(
+                primary_action="TERMINATE_PROCESS",
+                secondary_action="BLOCK_TOR_NODES",
+                tertiary_action="ALERT_ADMIN",
+                notes="Block Tor communication"
+            ),
+            DetectionRuleEnum.RANSOM_NOTE_CREATION.rule_name: ResponsePlan(
                 primary_action="TERMINATE_PROCESS",
                 secondary_action="RESTORE_BACKUP",
                 tertiary_action="FULL_SCAN",
                 notes="Attack is complete - damage control"
             ),
-            DetectionRuleEnum.WALLPAPER_CHANGE.rule_name: ResponsePlan(
+            DetectionRuleEnum.DESKTOP_WALLPAPER_MODIFICATION.rule_name: ResponsePlan(
                 primary_action="TERMINATE_PROCESS",
                 secondary_action="SESSION_LOCK",
                 tertiary_action="ALERT_ADMIN",
@@ -94,25 +124,39 @@ class ResponseOrchestrator:
             ),
 
             # Medium-High Severity Rules
-            DetectionRuleEnum.LOTL_RANSOMWARE.rule_name: ResponsePlan(
+            DetectionRuleEnum.LOTL_TOOL_ABUSE.rule_name: ResponsePlan(
                 primary_action="TERMINATE_PROCESS",
                 secondary_action="LOG_COMMAND_LINE",
                 tertiary_action="ALERT_FOR_REVIEW",
                 notes="Caution with system tools"
             ),
+            DetectionRuleEnum.FILESYSTEM_RECON_ACTIVITY.rule_name: ResponsePlan(
+                primary_action="ALERT_AND_MONITOR",
+                secondary_action="INCREASE_MONITORING",
+                tertiary_action="NO_TERMINATION",
+                notes="Wait for follow-on activity"
+            ),
 
             # Medium Severity Rules
-            DetectionRuleEnum.TIMESTOMPING.rule_name: ResponsePlan(
+            DetectionRuleEnum.FILE_TIMESTAMP_TAMPERING.rule_name: ResponsePlan(
                 primary_action="TERMINATE_PROCESS",
                 secondary_action="ALERT_ADMIN",
                 tertiary_action="CONTINUE_MONITORING",
                 notes="Combined with other indicators"
             ),
-            DetectionRuleEnum.RECONNAISSANCE.rule_name: ResponsePlan(
+
+            # Low Severity Rules
+            DetectionRuleEnum.UNSIGNED_CHILD_PROCESS_SPAWN.rule_name: ResponsePlan(
                 primary_action="ALERT_AND_MONITOR",
-                secondary_action="INCREASE_MONITORING",
+                secondary_action="LOG_DETAILS",
                 tertiary_action="NO_TERMINATION",
-                notes="Wait for follow-on activity"
+                notes="Monitor for escalation"
+            ),
+            DetectionRuleEnum.SUSPICIOUS_EXTERNAL_CONNECTION.rule_name: ResponsePlan(
+                primary_action="ALERT_AND_MONITOR",
+                secondary_action="LOG_DETAILS",
+                tertiary_action="NO_TERMINATION",
+                notes="Monitor for escalation"
             ),
 
             # Default for unspecified rules

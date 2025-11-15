@@ -44,25 +44,30 @@ class AlertHandler(BaseTask):
     # Rule weight mapping per OVERVIEW.md section 2.1.2
     RULE_WEIGHTS: Dict[str, int] = {
         # Critical Indicators (Score +100)
-        DetectionRuleEnum.BLITZKRIEG_ENCRYPTION.rule_name: 100,
-        DetectionRuleEnum.DOUBLE_EXTORTION.rule_name: 100,
+        DetectionRuleEnum.RAPID_FILE_ENCRYPTION.rule_name: 100,
+        DetectionRuleEnum.PRE_ENCRYPTION_EXFILTRATION.rule_name: 100,
 
         # High Indicators (Score +50)
-        DetectionRuleEnum.SILENT_PREPARATION.rule_name: 50,
-        DetectionRuleEnum.BOOTSTRAP_DESTROY.rule_name: 50,
-        DetectionRuleEnum.NETWORK_SPIDER.rule_name: 50,
-        DetectionRuleEnum.RANSOM_NOTE_DEPLOYMENT.rule_name: 50,
-        DetectionRuleEnum.WALLPAPER_CHANGE.rule_name: 50,
-        DetectionRuleEnum.PROCESS_MASQUERADING.rule_name: 50,
+        DetectionRuleEnum.RECOVERY_SYSTEM_TAMPERING.rule_name: 50,
+        DetectionRuleEnum.DROPPER_PAYLOAD_EXECUTION.rule_name: 50,
+        DetectionRuleEnum.NETWORK_SHARE_ENUMERATION.rule_name: 50,
+        DetectionRuleEnum.RANSOM_NOTE_CREATION.rule_name: 50,
+        DetectionRuleEnum.DESKTOP_WALLPAPER_MODIFICATION.rule_name: 50,
+        DetectionRuleEnum.PROCESS_IDENTITY_SPOOFING.rule_name: 50,
+        DetectionRuleEnum.MALICIOUS_C2_TRAFFIC.rule_name: 50,
+        DetectionRuleEnum.MULTIPORT_PROBING_ACTIVITY.rule_name: 50,
+        DetectionRuleEnum.REPEATED_BEACON_TRAFFIC.rule_name: 50,
+        DetectionRuleEnum.MASS_DATA_EXFILTRATION.rule_name: 50,
+        DetectionRuleEnum.TOR_CONNECTION_ACTIVITY.rule_name: 50,
 
         # Medium Indicators (Score +25)
-        DetectionRuleEnum.LOTL_RANSOMWARE.rule_name: 25,
-        DetectionRuleEnum.TIMESTOMPING.rule_name: 25,
-        DetectionRuleEnum.RECONNAISSANCE.rule_name: 25,
+        DetectionRuleEnum.LOTL_TOOL_ABUSE.rule_name: 25,
+        DetectionRuleEnum.FILE_TIMESTAMP_TAMPERING.rule_name: 25,
+        DetectionRuleEnum.FILESYSTEM_RECON_ACTIVITY.rule_name: 25,
 
         # Low Indicators (Score +10)
-        DetectionRuleEnum.UNSIGNED_CHILD_PROCESS.rule_name: 25,
-        DetectionRuleEnum.UNKNOWN_IP_CONNECTION.rule_name: 25,
+        DetectionRuleEnum.UNSIGNED_CHILD_PROCESS_SPAWN.rule_name: 10,
+        DetectionRuleEnum.SUSPICIOUS_EXTERNAL_CONNECTION.rule_name: 10,
 
         # Default
         DetectionRuleEnum.DEFAULT.rule_name: 10

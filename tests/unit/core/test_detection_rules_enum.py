@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 # Add project root to path
-project_root = Path(__file__).parent.parent
+project_root = Path(__file__).parent.parent.parent.parent
 sys.path.insert(0, str(project_root))
 
 from backend.core.detection_rules import DetectionRule
@@ -17,13 +17,13 @@ def test_enum_basic_access():
     """Test basic enum member access"""
     print("Testing basic enum access...")
 
-    rule = DetectionRule.BLITZKRIEG_ENCRYPTION
-    assert rule.rule_name == "Blitzkrieg Encryption"
-    assert "encrypts files as fast as possible" in rule.description
+    rule = DetectionRule.RAPID_FILE_ENCRYPTION
+    assert rule.rule_name == "Rapid File Encryption"
+    assert "encrypt files extremely quickly" in rule.description
     print(f"✓ {rule.rule_name}: {rule.description[:50]}...")
 
-    rule = DetectionRule.DOUBLE_EXTORTION
-    assert rule.rule_name == "Double Extortion Fulfillment"
+    rule = DetectionRule.PRE_ENCRYPTION_EXFILTRATION
+    assert rule.rule_name == "Pre-Encryption Exfiltration"
     print(f"✓ {rule.rule_name}: {rule.description[:50]}...")
 
     print("✓ Basic access tests passed!\n")
@@ -33,9 +33,9 @@ def test_enum_string_representation():
     """Test string representation"""
     print("Testing string representation...")
 
-    rule = DetectionRule.SILENT_PREPARATION
-    assert str(rule) == "Silent Preparation"
-    print(f"✓ str(DetectionRule.SILENT_PREPARATION) = '{str(rule)}'")
+    rule = DetectionRule.RECOVERY_SYSTEM_TAMPERING
+    assert str(rule) == "Recovery System Tampering"
+    print(f"✓ str(DetectionRule.RECOVERY_SYSTEM_TAMPERING) = '{str(rule)}'")
 
     print("✓ String representation tests passed!\n")
 
@@ -44,8 +44,8 @@ def test_enum_lookup_by_name():
     """Test lookup by display name"""
     print("Testing lookup by name...")
 
-    rule = DetectionRule.from_name("Blitzkrieg Encryption")
-    assert rule == DetectionRule.BLITZKRIEG_ENCRYPTION
+    rule = DetectionRule.from_name("Rapid File Encryption")
+    assert rule == DetectionRule.RAPID_FILE_ENCRYPTION
     print(f"✓ Found rule by name: {rule.rule_name}")
 
     try:
@@ -63,8 +63,8 @@ def test_enum_get_all_names():
 
     names = DetectionRule.get_all_names()
     assert len(names) == 19
-    assert "Blitzkrieg Encryption" in names
-    assert "Double Extortion Fulfillment" in names
+    assert "Rapid File Encryption" in names
+    assert "Pre-Encryption Exfiltration" in names
     print(f"✓ Found {len(names)} rules")
 
     print("✓ get_all_names tests passed!\n")
@@ -88,13 +88,13 @@ def test_enum_in_dict():
     print("Testing dictionary usage...")
 
     response_matrix = {
-        DetectionRule.BLITZKRIEG_ENCRYPTION.rule_name: "terminate_process",
-        DetectionRule.DOUBLE_EXTORTION.rule_name: "isolate_host",
-        DetectionRule.SILENT_PREPARATION.rule_name: "terminate_tree",
+        DetectionRule.RAPID_FILE_ENCRYPTION.rule_name: "terminate_process",
+        DetectionRule.PRE_ENCRYPTION_EXFILTRATION.rule_name: "isolate_host",
+        DetectionRule.RECOVERY_SYSTEM_TAMPERING.rule_name: "terminate_tree",
     }
 
-    assert response_matrix["Blitzkrieg Encryption"] == "terminate_process"
-    assert response_matrix["Double Extortion Fulfillment"] == "isolate_host"
+    assert response_matrix["Rapid File Encryption"] == "terminate_process"
+    assert response_matrix["Pre-Encryption Exfiltration"] == "isolate_host"
     print("✓ Dictionary key usage works correctly\n")
 
 
