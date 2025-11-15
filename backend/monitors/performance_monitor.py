@@ -36,8 +36,8 @@ class PerformanceMonitor(BaseMonitor):
                     event_type_detail="PerformanceMetrics",
                     details=performance_data
                 )
-
-                await self._broker.publish(Channel.MONITOR, event)
+                # Publish to SYSTEM channel this is an exception since normally all Monitors publish via MONITOR channel
+                await self._broker.publish(Channel.SYSTEM, event)
 
                 # Increment event counter for status reporting
                 self.increment_event_counter()

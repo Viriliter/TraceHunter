@@ -92,6 +92,44 @@ class TestMonitor(BaseMonitor):
         "185.220.101.45", "45.142.214.123", "91.219.236.218",  # Suspicious external
     ]
 
+    # DLL Libraries - Normal and Suspicious
+    NORMAL_DLLS = [
+        r"C:\Windows\System32\kernel32.dll",
+        r"C:\Windows\System32\ntdll.dll",
+        r"C:\Windows\System32\user32.dll",
+        r"C:\Windows\System32\advapi32.dll",
+        r"C:\Windows\System32\ws2_32.dll",
+        r"C:\Windows\System32\shell32.dll",
+        r"C:\Windows\System32\msvcrt.dll",
+        r"C:\Windows\System32\gdi32.dll",
+        r"C:\Windows\System32\ole32.dll",
+        r"C:\Windows\System32\comctl32.dll",
+    ]
+
+    # Cryptographic libraries that could be used for encryption
+    CRYPTO_DLLS = [
+        r"C:\Windows\System32\bcrypt.dll",  # Windows Cryptography API
+        r"C:\Windows\System32\ncrypt.dll",  # Windows Cryptography API: Next Generation
+        r"C:\Windows\System32\cryptsp.dll",  # Cryptographic Service Provider
+        r"C:\Windows\System32\rsaenh.dll",  # RSA Encryption Provider
+        r"C:\Windows\System32\cryptdll.dll",  # Cryptography Manager
+        r"C:\Windows\System32\bcryptprimitives.dll",  # Windows Cryptographic Primitives
+        r"C:\Windows\System32\cryptbase.dll",  # Base cryptographic API
+        r"C:\Program Files\OpenSSL\bin\libcrypto-1_1-x64.dll",  # OpenSSL
+        r"C:\Program Files\OpenSSL\bin\libssl-1_1-x64.dll",  # OpenSSL
+    ]
+
+    # Suspicious DLLs (malicious or unusual locations)
+    SUSPICIOUS_DLLS = [
+        r"C:\Temp\crypto.dll",
+        r"C:\Users\Public\encrypt.dll",
+        r"C:\ProgramData\malicious.dll",
+        r"C:\Windows\Temp\injected.dll",
+        r"C:\Users\Admin\AppData\Local\Temp\payload.dll",
+        r"C:\Temp\bcrypt_custom.dll",  # Masquerading as legitimate crypto DLL
+        r"C:\Windows\System32\drivers\malware.sys",
+    ]
+
     def __init__(self, broker: MessageBroker):
         super().__init__(broker)
         self.event_count = 0
@@ -254,12 +292,25 @@ class TestMonitor(BaseMonitor):
             pid = random.choice(list(self.active_processes.keys()))
             process_info = self.active_processes[pid]
 
-            module_path = random.choice([
-                r"C:\Windows\System32\kernel32.dll",
-                r"C:\Windows\System32\ntdll.dll",
-                r"C:\Windows\System32\user32.dll",
-                r"C:\Temp\malicious.dll" if is_suspicious else r"C:\Windows\System32\advapi32.dll",
-            ])
+            # Determine DLL type - normal, crypto, or suspicious
+            dll_type = random.choices(
+                ["normal", "crypto", "suspicious"],
+                weights=[60, 30, 10],  # Most normal, some crypto, few suspicious
+                k=1
+            )[0]
+
+            if dll_type == "normal":
+                module_path = random.choice(self.NORMAL_DLLS)
+            elif dll_type == "crypto":
+                module_path = random.choice(self.CRYPTO_DLLS)
+                # Crypto DLL usage by suspicious process is highly suspicious
+                if process_info["name"] in [p[0] for p in self.SUSPICIOUS_PROCESSES]:
+                    await self._publish_suspicious_crypto_dll_event(
+                        pid, process_info["name"], process_info["path"], module_path
+                    )
+                    return
+            else:
+                module_path = random.choice(self.SUSPICIOUS_DLLS)
 
             await self._publish_module_load(pid, process_info["name"], process_info["path"], module_path)
 
@@ -349,6 +400,14 @@ class TestMonitor(BaseMonitor):
         }
 
         await self.sleep(0.5)
+
+        # Step 1.5: Load cryptographic DLLs (suspicious behavior)
+        crypto_dlls_to_load = random.sample(self.CRYPTO_DLLS, min(2, len(self.CRYPTO_DLLS)))
+        for crypto_dll in crypto_dlls_to_load:
+            await self._publish_suspicious_crypto_dll_event(
+                pid, process_name, process_path, crypto_dll
+            )
+            await self.sleep(0.2)
 
         # Step 2: Registry persistence
         await self._publish_registry_event(
@@ -619,3 +678,45 @@ class TestMonitor(BaseMonitor):
                 f"Suspicious network: {process_name} -> {destination_ip}:{destination_port}",
                 source=self.task_name
             )
+
+    async def _publish_suspicious_crypto_dll_event(self, pid: int, process_name: str,
+                                                    process_path: str, module_path: str):
+        """Publish suspicious cryptographic DLL loading event with enhanced details"""
+        module_name = module_path.split('\\')[-1]
+
+        # Identify the crypto library type
+        crypto_type = "Unknown"
+        if "bcrypt" in module_name.lower():
+            crypto_type = "Windows CNG (Cryptography Next Generation)"
+        elif "ncrypt" in module_name.lower():
+            crypto_type = "Windows CNG Key Storage"
+        elif "crypt" in module_name.lower():
+            crypto_type = "Windows Cryptographic Service Provider"
+        elif "rsaenh" in module_name.lower():
+            crypto_type = "RSA Encryption Provider"
+        elif "openssl" in module_path.lower() or "libcrypto" in module_name.lower():
+            crypto_type = "OpenSSL Cryptographic Library"
+
+        event = create_monitor_event(
+            provider="ProcessMonitor",
+            process_id=pid,
+            process_name=process_name,
+            activity="ModuleLoad",
+            details={
+                "module_name": module_name,
+                "module_path": module_path,
+                "is_signed": True,
+                "signature_status": "Valid",
+                "is_crypto_library": True
+            },
+            process_path=process_path,
+            subject_domain_name=os.environ.get('COMPUTERNAME', 'TEST-COMPUTER')
+        )
+
+        await self._broker.publish(Channel.MONITOR, event)
+        self.event_count += 1
+
+        LogManager.get().warning(
+            f"SUSPICIOUS CRYPTO DLL: {process_name} (PID: {pid}) loaded {module_name} ({crypto_type})",
+            source=self.task_name
+        )

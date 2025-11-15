@@ -32,6 +32,18 @@ class ProcessMonitor(BaseMonitor):
     MODULE_LOAD_SAMPLING_RATE = 5  # Process 1 in 5 module load events
     SAMPLING_FLUSH_INTERVAL_SECONDS = 0.1  # Force process all events after this many seconds
 
+    # Windows native cryptographic libraries (legitimate, used for tracking only)
+    # These are standard Windows crypto APIs, not third-party libraries
+    WINDOWS_CRYPTO_LIBRARIES = [
+        'bcrypt.dll',  # Windows CNG (Cryptography Next Generation)
+        'advapi32.dll',  # Advanced Windows API (includes CryptoAPI)
+        'crypt32.dll',  # Windows Crypto API
+        'cryptbase.dll',  # Crypto base support
+        'cryptsp.dll',  # Crypto service provider
+        'ncrypt.dll',  # Windows CNG key storage
+        'ncryptprov.dll'  # CNG provider
+    ]
+
     def __init__(self, broker: MessageBroker):
         super().__init__(broker)
         self.__etw_job: Optional[pywintrace.ETW] = None
@@ -458,19 +470,7 @@ class ProcessMonitor(BaseMonitor):
             self._cleanup_stale_module_cache()
             self.__cleanup_counter = 0
 
-        # Windows native cryptographic libraries (legitimate, used for tracking only)
-        # These are standard Windows crypto APIs, not third-party libraries
-        windows_crypto_libraries = [
-            'bcrypt.dll',      # Windows CNG (Cryptography Next Generation)
-            'advapi32.dll',    # Advanced Windows API (includes CryptoAPI)
-            'crypt32.dll',     # Windows Crypto API
-            'cryptbase.dll',   # Crypto base support
-            'cryptsp.dll',     # Crypto service provider
-            'ncrypt.dll',      # Windows CNG key storage
-            'ncryptprov.dll'   # CNG provider
-        ]
-
-        is_windows_crypto_lib = module_name in windows_crypto_libraries
+        is_windows_crypto_lib = module_name in ProcessMonitor.WINDOWS_CRYPTO_LIBRARIES
 
         # Only publish events for crypto libraries or unsigned modules
         # This significantly reduces event volume

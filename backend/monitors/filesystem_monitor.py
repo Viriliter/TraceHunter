@@ -130,7 +130,7 @@ class FilesystemMonitor(BaseMonitor):
             _, ext = os.path.splitext(file_path.lower())
 
             # Always check suspicious extensions
-            if ext in self.SUSPICIOUS_EXTENSIONS:
+            if ext in FilesystemMonitor.SUSPICIOUS_EXTENSIONS:
                 return True
 
             # Check common extensions only on modification (possible encryption)
@@ -246,10 +246,6 @@ class FilesystemMonitor(BaseMonitor):
                     # Reset counters for potential re-learning
                     behavior["short_lived_count"] = 0
                     behavior["violation_count"] = 0
-
-    def _cleanup_process_trackers(self) -> None:
-        """Alias for _cleanup_old_trackers for backward compatibility"""
-        self._cleanup_old_trackers()
 
     def _flush_pending_events(self) -> None:
         """Flush all pending file creation events (called from background task or event handler)"""
@@ -409,7 +405,7 @@ class FilesystemMonitor(BaseMonitor):
         self.__file_creation_tracker[file_key] = datetime.now().timestamp()
 
         # Always process suspicious extensions immediately (even from safe processes)
-        if ext in self.SUSPICIOUS_EXTENSIONS:
+        if ext in FilesystemMonitor.SUSPICIOUS_EXTENSIONS:
             self._process_file_event(resolved_event, self.ActivityTypes.FILE_CREATION)
             # Record as violation if from safe process
             if self._is_safe_process(pid):
