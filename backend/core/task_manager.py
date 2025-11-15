@@ -64,6 +64,10 @@ class TaskManager:
         return async_task
 
     def run_forever(self) -> None:
+        """
+        Start the event loop and run indefinitely. This method blocks until shutdown is called.
+        :return:
+        """
         LogManager.get().info("Background services started.", source="TaskManager")
 
         # Start watchdog before running the loop and store the task reference
@@ -79,6 +83,10 @@ class TaskManager:
             self.shutdown()
 
     def shutdown(self) -> None:
+        """
+        Initiate graceful shutdown of all tasks and stop the event loop.
+        :return:
+        """
         LogManager.get().info("Shutting down background services...", source="TaskManager")
 
         # Set shutdown flag to stop watchdog

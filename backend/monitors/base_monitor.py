@@ -14,7 +14,7 @@ class BaseMonitor(BaseTask):
         super().__init__(broker)
         self._events_processed = 0
         self._last_status_report = None
-        self._status_report_interval = 10  # Report status every 10 seconds
+        self._status_report_interval = 3  # Report status every 10 seconds
         self._status_reporter_task = None
 
     async def pre_run(self) -> int:
@@ -42,7 +42,7 @@ class BaseMonitor(BaseTask):
     async def _status_reporter(self):
         """Background task that periodically reports monitor status"""
         # Wait a bit before first report to let monitor initialize
-        await asyncio.sleep(2)
+        await asyncio.sleep(1)
 
         # Send initial status report
         await self._report_status()

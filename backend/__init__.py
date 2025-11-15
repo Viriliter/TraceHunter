@@ -7,19 +7,18 @@ from flask import Flask
 from flask_socketio import SocketIO
 from flask_cors import CORS
 
-from backend.controller.alert_handler import AlertHandler
-from backend.utils import performance_tracker
-from backend.utils.logging import LogManager, ConsoleHandler, FileHandler, RotatingFileHandler, LogLevel
-from backend.core.configuration_manager import ConfigurationManager
 from backend.version import __version__, __author__, __project_name__
 
+from backend.core.configuration_manager import ConfigurationManager
 from backend.core.session_manager import SessionManager
 from backend.core.task_manager import TaskManager
 from backend.core.message_broker import MessageBroker
 from backend.core.system_indexer import SystemIndexer
+from backend.core.notification_service import NotificationService
 
 from backend.controller.monitor_handler import MonitorHandler
 from backend.controller.detection_engine import DetectionEngine
+from backend.controller.alert_handler import AlertHandler
 
 from backend.monitors.filesystem_monitor import FilesystemMonitor
 from backend.monitors.io_monitor import IOMonitor
@@ -28,9 +27,13 @@ from backend.monitors.performance_monitor import PerformanceMonitor
 from backend.monitors.process_monitor import ProcessMonitor
 from backend.monitors.registery_monitor import RegistryMonitor
 
-from backend.routes import register_routes
+from backend.routes import register_routes, register_websockets
+
 from backend.executor.executor import Executor
+
+from backend.utils import performance_tracker
 from backend.utils.performance_tracker import performance_monitor, PerformanceTracker
+from backend.utils.logging import LogManager, ConsoleHandler, FileHandler, RotatingFileHandler, LogLevel
 
 # Load configuration
 CONFIG = ConfigurationManager()
@@ -45,6 +48,7 @@ SESSION_MANAGER = SessionManager()
 TASK_MANAGER = TaskManager()
 SOCKETIO = None
 SYSTEM_INDEXER = SystemIndexer()
+NOTIFICATION_SERVICE = None
 
 IS_SHUTDOWN_INITIATED = False
 
@@ -356,8 +360,10 @@ def create_app():
                 source="INIT"
             )
 
-    # Import routes
-    register_routes(app, BROKER, SOCKETIO)
+    # Create and register NotificationService
+    NOTIFICATION_SERVICE = NotificationService(BROKER, SOCKETIO)
+    register_websockets(SOCKETIO, NOTIFICATION_SERVICE)
+    register_routes(app)
 
     LogManager.get().info(
         f"Backend initialized and service executor is running. (Session ID: {SessionManager.get().get_session_id()})",
