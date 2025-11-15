@@ -67,7 +67,7 @@ export class NotificationPanelComponent implements OnInit, OnDestroy {
 
   isMessageLong(message: string): boolean {
     // Consider message long if it's more than 100 characters
-    return message.length > 100;
+    return message.length > 68;
   }
 
   markAllAsRead(): void {

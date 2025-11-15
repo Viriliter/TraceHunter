@@ -196,11 +196,11 @@
           <div class="performance-value-stacked">
             <div class="value-row">
               <span class="value-label">Read:</span>
-              <span class="value-data">{{ formatSpeed(performance?.disk?.read ?? 0) }}</span>
+              <span class="performance-value">{{ formatSpeed(performance?.disk?.read ?? 0) }}</span>
             </div>
             <div class="value-row">
               <span class="value-label">Write:</span>
-              <span class="value-data">{{ formatSpeed(performance?.disk?.write ?? 0) }}</span>
+              <span class="performance-value">{{ formatSpeed(performance?.disk?.write ?? 0) }}</span>
             </div>
           </div>
           <div class="progress-bar">
@@ -242,11 +242,11 @@
           <div class="performance-value-stacked">
             <div class="value-row">
               <span class="value-label">Download:</span>
-              <span class="value-data">{{ formatBandwidth(performance?.network?.received ?? 0) }}</span>
+              <span class="performance-value">{{ formatBandwidth(performance?.network?.received ?? 0) }}</span>
             </div>
             <div class="value-row">
               <span class="value-label">Upload:</span>
-              <span class="value-data">{{ formatBandwidth(performance?.network?.sent ?? 0) }}</span>
+              <span class="performance-value">{{ formatBandwidth(performance?.network?.sent ?? 0) }}</span>
             </div>
           </div>
           <div class="progress-bar">

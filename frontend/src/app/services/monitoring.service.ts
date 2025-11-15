@@ -124,26 +124,26 @@ export class MonitoringService {
   }
 
   private loadMonitorsViaHttp(): void {
-    this.http.get<MonitorStatus[]>(`${this.apiUrl}/monitors`).subscribe(
-      monitors => {
+      this.http.get<MonitorStatus[]>(`${this.apiUrl}/monitors`).subscribe({
+      next: (monitors) => {
         this.monitorsSubject.next(monitors);
       },
-      error => {
+      error: (error) => {
         console.error('Error loading monitors via HTTP:', error);
         this.monitorsSubject.next([]);
       }
-    );
+    });
   }
 
   private loadSystemStats(): void {
-    this.http.get<SystemStats>(`${this.apiUrl}/stats`).subscribe(
-      stats => {
+      this.http.get<SystemStats>(`${this.apiUrl}/stats`).subscribe({
+      next: (stats) => {
         this.statsSubject.next(stats);
       },
-      error => {
+      error: (error) => {
         console.error('Error loading system stats:', error);
       }
-    );
+    });
   }
 
   getMonitorStatus(): Observable<MonitorStatus[]> {
