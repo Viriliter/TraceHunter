@@ -82,16 +82,19 @@ class ConfigurationManager:
             config_dict: Configuration dictionary to verify
 
         Returns:
-            True if valid or no hash present, False if hash mismatch
+            True if valid, False if hash mismatch or missing
         """
         stored_hash_info = config_dict.get("config_hash")
         if not stored_hash_info:
-            # No hash present - consider valid (backward compatibility)
-            return True
+            from backend.utils.logging import LogManager
+            LogManager.get().warning("Configuration hash missing - config may be tampered", source="ConfigurationManager")
+            return False
 
         stored_hash = stored_hash_info.get("hash")
         if not stored_hash:
-            return True
+            from backend.utils.logging import LogManager
+            LogManager.get().warning("Configuration hash value missing", source="ConfigurationManager")
+            return False
 
         # Calculate current hash
         calculated_hash = self._calculate_config_hash(config_dict)

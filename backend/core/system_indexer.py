@@ -342,6 +342,23 @@ class SystemIndexer:
             # Remove existing index_hash if present (for re-indexing scenarios)
             data_to_save.pop("index_hash", None)
 
+            # Convert HashAlgorithm enum keys to strings in executables
+            if "executables" in data_to_save:
+                executables_converted = {}
+                for exe_path, exe_info in data_to_save["executables"].items():
+                    exe_info_copy = exe_info.copy()
+                    if "hashes" in exe_info_copy:
+                        # Convert HashAlgorithm enum keys to strings
+                        hashes_converted = {}
+                        for algo, hash_value in exe_info_copy["hashes"].items():
+                            if isinstance(algo, HashAlgorithm):
+                                hashes_converted[algo.value] = hash_value
+                            else:
+                                hashes_converted[algo] = hash_value
+                        exe_info_copy["hashes"] = hashes_converted
+                    executables_converted[exe_path] = exe_info_copy
+                data_to_save["executables"] = executables_converted
+
             # Convert to JSON string (deterministic ordering for consistent hashing)
             json_string = json.dumps(data_to_save, indent=2, sort_keys=True)
 
