@@ -13,6 +13,7 @@ from backend.core.configuration_manager import ConfigurationManager
 from backend.core.session_manager import SessionManager
 from backend.core.task_manager import TaskManager
 from backend.core.message_broker import MessageBroker
+from backend.core.redis_state_manager import RedisStateManager
 from backend.core.system_indexer import SystemIndexer
 from backend.core.notification_handler import NotificationHandler
 
@@ -38,8 +39,11 @@ from backend.utils.logging import LogManager, ConsoleHandler, FileHandler, Rotat
 # Load configuration
 CONFIG = ConfigurationManager()
 
-# Create global log manager
+# Create a global log manager
 LOG_MANAGER = LogManager()
+
+# Initialize Redis State Manager with configuration
+STATE_MANAGER = RedisStateManager()
 
 # Global references - use configuration for Redis settings
 BROKER = MessageBroker(host=ConfigurationManager.get().get_redis_host(), port=ConfigurationManager.get().get_redis_port())

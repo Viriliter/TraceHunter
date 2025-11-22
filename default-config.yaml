@@ -10,6 +10,8 @@ network:
     host: localhost
     port: 6379
     db: 0
+    password: null
+    prefix: 'default:'
   frontend:
     host: localhost
     port: 4200
@@ -76,5 +78,5 @@ response:
   auto_response_enabled: false
 config_hash:
   algorithm: sha256
-  hash: 9de7efb7fa4bdef48f929567f9d4c60ba026b7883674b62e73c342faca312227
-  timestamp: '2025-11-15T00:00:00.631908'
+  hash: 26c1368ce42519fa8160bd1b0dc193af3e48f67340319a48b513241b98b53624
+  timestamp: '2025-11-23T02:51:53.535465'

@@ -2,7 +2,7 @@ from datetime import datetime
 
 from flask import Blueprint, jsonify
 
-from backend.core.shared_state import SHARED_STATE
+from backend.core.redis_state_manager import RedisStateManager
 from backend.core.task_manager import TaskManager
 from backend.core.configuration_manager import ConfigurationManager
 from backend.core.session_manager import SessionManager
@@ -14,7 +14,7 @@ bp = Blueprint("monitors", __name__)
 
 @bp.route("/api/monitors", methods=["GET"])
 def get_monitors():
-    return jsonify(SHARED_STATE.monitor_stats)
+    return jsonify(RedisStateManager.get().get_hash("monitors:stats"))
 
 
 @bp.route("/api/monitors/all", methods=["GET"])
@@ -111,7 +111,7 @@ def start_monitor(monitor_name: str):
             "last_update": datetime.now().isoformat()
         }
         session_manager.update_monitor_status(monitor_name, initial_status)
-        SHARED_STATE.monitor_stats[monitor_name] = initial_status
+        RedisStateManager.get().set_hash_field("monitors:stats", monitor_name, initial_status, channel="monitors")
         try:
             from backend import SOCKETIO as _SOCKETIO
             if _SOCKETIO:
@@ -139,7 +139,7 @@ def stop_monitor(monitor_name: str):
             LogManager().info(f"Monitor '{monitor_name}' stopped by user request")
             session_manager.clear_monitor_status(monitor_name)
             stopped_status = {"name": monitor_name, "status": "stopped", "events_processed": 0, "last_update": datetime.now().isoformat()}
-            SHARED_STATE.monitor_stats[monitor_name] = stopped_status
+            RedisStateManager.get().set_hash_field("monitors:stats", monitor_name, stopped_status, channel="monitors")
             try:
                 from backend import SOCKETIO as _SOCKETIO
                 if _SOCKETIO:

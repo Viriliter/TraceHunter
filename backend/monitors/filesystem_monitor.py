@@ -317,12 +317,12 @@ class FilesystemMonitor(BaseMonitor):
         # Use cached process info
         proc_name, proc_path = self._get_cached_process_info(pid)
 
-        # Normalize file path
+        # Normalize the file path
         file_name = nt_to_dos_path(file_name)
         normal_path = os.path.normpath(file_name)
         abs_path: str = os.path.abspath(normal_path)
 
-        # Special case for System process (PID 4). No need to resolve further since it should be filtered out.
+        # Special case for a System process (PID 4). No need to resolve further since it should be filtered out.
         if pid == 4:  # System process
             proc_name = "System"
             proc_path = None

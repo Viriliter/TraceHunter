@@ -273,7 +273,7 @@ class ConfigurationManager:
 
     def get_value(self, key_path: str, default: Any = None) -> Any:
         """
-        Get configuration value using dot notation.
+        Get a configuration value using dot notation.
         Example: get_value("network.backend.host") or get_value("tasks.FilesystemMonitor.enabled")
         """
         with self._config_lock:
@@ -380,6 +380,27 @@ class ConfigurationManager:
             port = int(os.environ.get('REDIS_PORT', '6379'))
         return int(port)
 
+    def get_redis_db(self) -> int:
+        """Get Redis database number, fallback to environment variable"""
+        db = self.get_value("network.redis.db")
+        if db is None:
+            db = int(os.environ.get('REDIS_DB', '0'))
+        return int(db)
+
+    def get_redis_password(self) -> Optional[str]:
+        """Get Redis password, fallback to environment variable"""
+        password = self.get_value("network.redis.password")
+        if password is None:
+            password = os.environ.get('REDIS_PASSWORD')
+        return password
+
+    def get_redis_prefix(self) -> str:
+        """Get Redis key prefix, fallback to environment variable"""
+        prefix = self.get_value("network.redis.prefix")
+        if prefix is None:
+            prefix = os.environ.get('REDIS_PREFIX', 'ransomware_detector:')
+        return prefix
+
     # Task Management
     def is_task_enabled(self, task_name: str) -> bool:
         """Check if a task is enabled in configuration"""
@@ -483,7 +504,7 @@ class ConfigurationManager:
             # Get signature info
             sig_info = verify_file_signature(process_path)
 
-            # Get current whitelist
+            # Get the current whitelist
             with self._config_lock:
                 if "whitelist" not in self._config:
                     self._config["whitelist"] = {}
@@ -502,7 +523,7 @@ class ConfigurationManager:
                         processes.remove(proc)
                         break
 
-                # Add new entry with hash
+                # Add a new entry with hash
                 process_entry = {
                     "name": process_name,
                     "path": process_path,
@@ -519,7 +540,7 @@ class ConfigurationManager:
                 processes.append(process_entry)
 
                 LogManager.get().info(
-                    f"Added {process_name} to whitelist (SHA256: {hashes['sha256'][:16]}...)",
+                    f"Added {process_name} to whitelist (SHA256: {hashes[HashAlgorithm.SHA256][:16]}...)",
                     source="ConfigurationManager"
                 )
 

@@ -87,7 +87,7 @@ class ProcessMonitor(BaseMonitor):
         if process_id == -1 or parent_process_id == -1:
             return None
 
-        # Sysmon provides Image (process path) directly in DOS format
+        # Sysmon provides Image (process path) directly in the DOS format
         proc_path = event_data.get("Image", "Unknown")
         proc_name = proc_path.split("\\")[-1] if "\\" in proc_path else proc_path
 

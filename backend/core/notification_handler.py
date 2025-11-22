@@ -7,9 +7,9 @@ from flask_socketio import SocketIO
 from backend import SystemIndexer
 from backend.core.channel import Channel
 from backend.core.event import EventType
+from backend.core.redis_state_manager import RedisStateManager
 from backend.core.message_broker import MessageBroker
 from backend.core.session_manager import SessionManager
-from backend.core.shared_state import SHARED_STATE
 from backend.utils.logging import LogManager
 
 
@@ -47,9 +47,9 @@ class NotificationHandler:
         LogManager.get().info("WebSocket client connected", source="NotificationHandler")
         self.socketio.emit("connection_response", {"status": "connected"})
         # Send initial state
-        self.socketio.emit("initial_alerts", list(SHARED_STATE.alerts_store))
-        self.socketio.emit("initial_monitors", list(SHARED_STATE.monitor_stats.values()))
-        self.socketio.emit("performance_update", SHARED_STATE.performance_data or {
+        self.socketio.emit("initial_alerts", RedisStateManager.get().get_list("alerts:store"))
+        self.socketio.emit("initial_monitors", list(RedisStateManager.get().get_hash("monitors:stats").values()))
+        self.socketio.emit("performance_update", RedisStateManager.get().get_value("performance:data") or {
             "cpu": {"usage": 0, "cores": 0},
             "memory": {"used": 0, "total": 0, "percentage": 0},
             "disk": {"read": 0, "write": 0, "usage": 0},
@@ -89,10 +89,19 @@ class NotificationHandler:
 
             # If the user has dismissed this PID or executable path, drop the alert silently
             try:
-                from backend.core.shared_state import SHARED_STATE as _SHARED
-                if _SHARED.is_dismissed(pid=pid, process_path=payload.get("involved_process_path")):
+                dismissed_pids = RedisStateManager.get().get_set("dismissed:pids")
+                dismissed_paths = RedisStateManager.get().get_set("dismissed:paths")
+                path_normalized = str(payload.get("involved_process_path", "")).lower()
+
+                if pid and pid in dismissed_pids:
                     LogManager.get().trace(
-                        f"Dropping alert for dismissed entity pid={pid}, path={payload.get('involved_process_path')}",
+                        f"Dropping alert for dismissed PID={pid}",
+                        source="NotificationHandler"
+                    )
+                    continue
+                if path_normalized and path_normalized in dismissed_paths:
+                    LogManager.get().trace(
+                        f"Dropping alert for dismissed path={path_normalized}",
                         source="NotificationHandler"
                     )
                     continue
@@ -101,7 +110,7 @@ class NotificationHandler:
 
             # If PID is not present, fallback to immediately emit to avoid dropping alerts
             if pid is None:
-                SHARED_STATE.alerts_store.append(alert_obj)
+                RedisStateManager.get().push_to_list("alerts:store", alert_obj, max_size=50, channel="alerts")
                 self.socketio.emit("new_alert", alert_obj)
                 continue
 
@@ -120,7 +129,7 @@ class NotificationHandler:
                             return
                         highest_alert = entry.get("highest")
                         # Emit the selected the highest-scored alert and store it
-                        SHARED_STATE.alerts_store.append(highest_alert)
+                        RedisStateManager.get().push_to_list("alerts:store", highest_alert, max_size=50, channel="alerts")
                         self.socketio.emit("new_alert", highest_alert)
                     finally:
                         # Clear buffer for this pid after emission
@@ -143,7 +152,6 @@ class NotificationHandler:
         async for event in self.broker.subscribe(Channel.SYSTEM):
             LogManager.get().trace("Received system event", source="NotificationHandler")
             payload = event.get_payload()
-            details = payload.get("details", {})
 
             event_detail = payload.get("event_type_detail") or payload.get("event_detail", "")
             details = payload.get("details", {})
@@ -161,7 +169,7 @@ class NotificationHandler:
 
             # Performance update
             if payload.get("event_detail") == "PerformanceMetrics":
-                SHARED_STATE.performance_data = details
+                RedisStateManager.get().set_value("performance:data", details, channel="performance")
                 self.socketio.emit("performance_update", details)
                 continue
 
@@ -175,7 +183,7 @@ class NotificationHandler:
                     "events_processed": details.get("events_processed", 0),
                     "last_update": details.get("last_update", datetime.now().isoformat())
                 }
-                SHARED_STATE.monitor_stats[monitor_name] = status_data
+                RedisStateManager.get().set_hash_field("monitors:stats", monitor_name, status_data, channel="monitors")
                 SessionManager.get().update_monitor_status(monitor_name, status_data)
                 self.socketio.emit("monitor_update", status_data)
 

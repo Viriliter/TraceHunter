@@ -10,6 +10,7 @@ from typing import Dict, List, Optional, Set, Deque
 from dataclasses import dataclass, field
 import psutil
 
+from backend.core.redis_state_manager import RedisStateManager
 from backend.monitors.filesystem_monitor import FilesystemMonitor
 from backend.monitors.registery_monitor import RegistryMonitor
 from backend.monitors.process_monitor import ProcessMonitor
@@ -560,9 +561,14 @@ class ProcessTree:
         # Determine if this process is dismissed (by PID or path)
         dismissed_flag = False
         try:
-            # Local import to avoid circulars during module load
-            from backend.core.shared_state import SHARED_STATE as _SHARED
-            dismissed_flag = _SHARED.is_dismissed(pid=node.pid, process_path=node.path)
+            dismissed_pids = RedisStateManager.get().get_set("dismissed:pids")
+            dismissed_paths = RedisStateManager.get().get_set("dismissed:paths")
+            path_normalized = str(node.path).lower() if node.path else ""
+
+            if node.pid in dismissed_pids:
+                dismissed_flag = True
+            elif path_normalized and path_normalized in dismissed_paths:
+                dismissed_flag = True
         except Exception:
             dismissed_flag = False
 
@@ -869,7 +875,6 @@ class DetectionEngine(BaseTask, ABC):
             if event_type != EventType.MONITOR:
                 return
 
-            from backend.core.shared_state import SHARED_STATE
             payload = event.get_payload()
             process_id = payload.get("process_id")
             process_name = payload.get("process_name")
@@ -881,9 +886,13 @@ class DetectionEngine(BaseTask, ABC):
                 LogManager.get().trace(f"Skipping event with missing process info", source=self.task_name)
                 return
 
-            # Suppress processing if user dismissed this PID or executable path
+            # Suppress processing if the user dismissed this PID or executable path
             try:
-                if SHARED_STATE.is_dismissed(pid=process_id, process_path=process_path):
+                dismissed_pids = RedisStateManager.get().get_set("dismissed:pids")
+                dismissed_paths = RedisStateManager.get().get_set("dismissed:paths")
+                path_normalized = str(process_path).lower() if process_path else ""
+
+                if process_id in dismissed_pids or (path_normalized and path_normalized in dismissed_paths):
                     LogManager.get().trace(
                         f"Skipping dismissed entity: pid={process_id}, path={process_path}",
                         source=self.task_name

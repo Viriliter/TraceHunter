@@ -11,11 +11,12 @@ import os
 # import platform  # Will be used when uncommenting network isolation logic
 # import subprocess  # Will be used when uncommenting network/system commands
 from pathlib import Path
-from typing import List, Optional, Set
+from typing import List, Optional
 from datetime import datetime
 
 import psutil
 
+from backend.core.redis_state_manager import RedisStateManager
 from backend.utils.logging import LogManager
 from backend.core.process_whitelist import ProcessWhitelist
 
@@ -141,7 +142,7 @@ class QuarantineManager:
         - Best-effort suspends the process to limit harm
         - Quarantine the executable file (test mode unless quarantine_file is enabled)
         - Best-effort terminates the process (force kill)
-        - Dismiss future events for the pid/path via SHARED_STATE
+        - Dismiss future events for the pid/path
 
         Returns:
             (result_dict, http_status_code)
@@ -194,10 +195,18 @@ class QuarantineManager:
 
             # Dismiss future events for this pid/path
             try:
-                from backend.core.shared_state import SHARED_STATE as _SHARED
-                _SHARED.dismiss_process(pid=resolved_pid, process_path=resolved_path)
-                dismissed_snapshot = _SHARED.get_dismissed()
-            except Exception:
+                if resolved_pid is not None:
+                    RedisStateManager.get().add_to_set("dismissed:pids", int(resolved_pid), channel="dismissed")
+                if resolved_path:
+                    normalized_path = str(resolved_path).lower()
+                    RedisStateManager.get().add_to_set("dismissed:paths", normalized_path, channel="dismissed")
+
+                dismissed_snapshot = {
+                    "pids": list(RedisStateManager.get().get_set("dismissed:pids")),
+                    "paths": list(RedisStateManager.get().get_set("dismissed:paths"))
+                }
+            except Exception as e:
+                LogManager.get().error(f"Failed to dismiss process: {e}", source="QuarantineManager")
                 dismissed_snapshot = {"pids": [], "paths": []}
 
             result = {
