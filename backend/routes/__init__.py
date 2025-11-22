@@ -2,7 +2,7 @@ from flask import Flask, Blueprint
 
 from flask_socketio import SocketIO
 
-from backend.core.notification_service import NotificationService
+from backend.core.notification_handler import NotificationHandler
 
 from .alerts import bp as alerts_bp
 from .browse import bp as browse_bp
@@ -36,7 +36,7 @@ def register_routes(app: Flask):
     app.register_blueprint(version_bp)
     app.register_blueprint(whitelist_bp)
 
-def register_websockets(socketio: SocketIO, notification_service: NotificationService):
+def register_websockets(socketio: SocketIO, notification_service: NotificationHandler):
     @socketio.on("connect")
     def ws_connect():
         notification_service.ws_connect()

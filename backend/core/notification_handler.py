@@ -13,11 +13,16 @@ from backend.core.shared_state import SHARED_STATE
 from backend.utils.logging import LogManager
 
 
-class NotificationService:
+class NotificationHandler:
     def __init__(self, broker: MessageBroker, socketio: SocketIO):
         self.broker = broker
         self.socketio = socketio
         self.notification_history = {}
+
+        # Per-PID alert aggregation: within this short window, only the highest-scored alert is emitted
+        self._AGGREGATION_WINDOW_SEC = 1.0  # TODO: make configurable via config.yaml if needed
+        # pid -> {"best": alert_obj, "score": int, "timer": asyncio.Task}
+        self._alert_buffers = {}
 
         # Start background listeners
         threading.Thread(target=self._start_async_listeners, daemon=True).start()
@@ -39,7 +44,7 @@ class NotificationService:
     # -------------------------
     def ws_connect(self):
         """Call on 'connect' event"""
-        LogManager.get().info("WebSocket client connected", source="NotificationService")
+        LogManager.get().info("WebSocket client connected", source="NotificationHandler")
         self.socketio.emit("connection_response", {"status": "connected"})
         # Send initial state
         self.socketio.emit("initial_alerts", list(SHARED_STATE.alerts_store))
@@ -73,16 +78,58 @@ class NotificationService:
                 "details": payload
             }
 
-            SHARED_STATE.alerts_store.append(alert_obj)
-            self.socketio.emit("new_alert", alert_obj)
+            # Aggregation key: involved process id
+            payload_score = payload.get("score")
+            try:
+                score_val = int(payload_score) if payload_score is not None else 0
+            except Exception:
+                score_val = 0
+
+            pid = payload.get("involved_process_id") or payload.get("process_id")
+
+            # If PID is not present, fallback to immediate emit to avoid dropping alerts
+            if pid is None:
+                SHARED_STATE.alerts_store.append(alert_obj)
+                self.socketio.emit("new_alert", alert_obj)
+                continue
+
+            # Initialize buffer entry if not present
+            buf = self._alert_buffers.get(pid)
+
+            if buf is None:
+                # Create buffer and arm a one-shot timer; window starts at first alert
+                self._alert_buffers[pid] = {"highest": alert_obj, "score": score_val, "timer": None}
+
+                async def flush_after_window(pid_key: int):
+                    try:
+                        await asyncio.sleep(self._AGGREGATION_WINDOW_SEC)
+                        entry = self._alert_buffers.get(pid_key)
+                        if not entry:
+                            return
+                        highest_alert = entry.get("highest")
+                        # Emit the selected the highest-scored alert and store it
+                        SHARED_STATE.alerts_store.append(highest_alert)
+                        self.socketio.emit("new_alert", highest_alert)
+                    finally:
+                        # Clear buffer for this pid after emission
+                        self._alert_buffers.pop(pid_key, None)
+
+                timer_task = asyncio.create_task(flush_after_window(pid))
+                self._alert_buffers[pid]["timer"] = timer_task
+            else:
+                # Update the highest-scored alert if this one has a higher score; window end is unchanged
+                if score_val > (buf.get("score") or 0):
+                    buf["highest"] = alert_obj
+                    buf["score"] = score_val
+                # Do not reschedule timer to keep a fixed window from the first alert
 
     # -------------------------
     # System Listener
     # -------------------------
     async def _listen_system_events(self):
-        LogManager.get().trace("Starting system event listener", source="NotificationService")
+        LogManager.get().trace("Starting system event listener", source="NotificationHandler")
         async for event in self.broker.subscribe(Channel.SYSTEM):
-            LogManager.get().trace("Received system event", source="NotificationService")
+            LogManager.get().trace("Received system event", source="NotificationHandler")
             payload = event.get_payload()
             details = payload.get("details", {})
 
@@ -91,7 +138,7 @@ class NotificationService:
 
             # ---- SystemIndexer Notification ----
             if payload.get("type") == SystemIndexer.PROVIDER_NAME:
-                self.socketio.emit("notification", NotificationService.build_notification(
+                self.socketio.emit("notification", NotificationHandler.build_notification(
                     SystemIndexer.PROVIDER_NAME,
                     payload.get("title", "System Indexer"),
                     payload.get("message", "System indexer notification"),
@@ -122,7 +169,7 @@ class NotificationService:
 
                 if status in ("stopped", "error", "stale"):
                     sev = "Medium" if status == "stale" else "High"
-                    self.socketio.emit("notification", NotificationService.build_notification(
+                    self.socketio.emit("notification", NotificationHandler.build_notification(
                         "monitor_status",
                         "Monitor Status Change",
                         f"Monitor '{monitor_name}' changed status to: {status}",
@@ -132,7 +179,7 @@ class NotificationService:
                 continue
 
             # ---- Generic System Event ----
-            self.socketio.emit("notification", NotificationService.build_notification(
+            self.socketio.emit("notification", NotificationHandler.build_notification(
                 "system_activity",
                 "System Activity",
                 f"{event_detail}: {details.get('message', 'System event occurred')}",
@@ -144,7 +191,7 @@ class NotificationService:
     # Async Runner
     # -------------------------
     def _start_async_listeners(self):
-        LogManager.get().trace("Starting async listeners for NotificationService", source="NotificationService")
+        LogManager.get().trace("Starting async listeners for NotificationHandler", source="NotificationHandler")
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         loop.run_until_complete(

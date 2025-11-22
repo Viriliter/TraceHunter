@@ -14,7 +14,7 @@ from backend.core.session_manager import SessionManager
 from backend.core.task_manager import TaskManager
 from backend.core.message_broker import MessageBroker
 from backend.core.system_indexer import SystemIndexer
-from backend.core.notification_service import NotificationService
+from backend.core.notification_handler import NotificationHandler
 
 from backend.controller.monitor_handler import MonitorHandler
 from backend.controller.detection_engine import DetectionEngine
@@ -48,7 +48,7 @@ SESSION_MANAGER = SessionManager()
 TASK_MANAGER = TaskManager()
 SOCKETIO = None
 SYSTEM_INDEXER = SystemIndexer()
-NOTIFICATION_SERVICE = None
+NOTIFICATION_HANDLER = None
 
 IS_SHUTDOWN_INITIATED = False
 
@@ -360,8 +360,8 @@ def create_app():
                 source="INIT"
             )
 
-    # Create and register NotificationService
-    NOTIFICATION_SERVICE = NotificationService(BROKER, SOCKETIO)
+    # Create and register NotificationHandler
+    NOTIFICATION_SERVICE = NotificationHandler(BROKER, SOCKETIO)
     register_websockets(SOCKETIO, NOTIFICATION_SERVICE)
     register_routes(app)
 
