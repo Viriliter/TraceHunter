@@ -20,7 +20,7 @@ class NotificationHandler:
         self.notification_history = {}
 
         # Per-PID alert aggregation: within this short window, only the highest-scored alert is emitted
-        self._AGGREGATION_WINDOW_SEC = 1.0  # TODO: make configurable via config.yaml if needed
+        self._AGGREGATION_WINDOW_SEC = 5.0
         # pid -> {"best": alert_obj, "score": int, "timer": asyncio.Task}
         self._alert_buffers = {}
 
@@ -109,7 +109,7 @@ class NotificationHandler:
             buf = self._alert_buffers.get(pid)
 
             if buf is None:
-                # Create buffer and arm a one-shot timer; window starts at first alert
+                # Create a buffer and arm a one-shot timer; window starts at first alert
                 self._alert_buffers[pid] = {"highest": alert_obj, "score": score_val, "timer": None}
 
                 async def flush_after_window(pid_key: int):

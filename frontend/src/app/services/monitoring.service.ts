@@ -233,13 +233,13 @@ export class MonitoringService {
 
   private getMonitorStatusMessage(name: string, currentStatus: string, previousStatus: string): string {
     if (currentStatus === 'error') {
-      return `⚠️ ${name} encountered an error`;
+      return `${name} encountered an error`;
     } else if (currentStatus === 'inactive' || currentStatus === 'disabled') {
-      return `🔴 ${name} has stopped`;
+      return `${name} has stopped`;
     } else if (currentStatus === 'active' && previousStatus !== 'active') {
-      return `✅ ${name} is now active`;
+      return `${name} is now active`;
     } else if (currentStatus === 'stale') {
-      return `⏰ ${name} appears to be stale`;
+      return `${name} appears to be stale`;
     }
     return `${name} status changed from ${previousStatus} to ${currentStatus}`;
   }

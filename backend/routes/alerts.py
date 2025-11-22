@@ -2,6 +2,7 @@ from flask import Blueprint, jsonify, request
 
 from backend.utils.logging import LogManager
 from backend.core.shared_state import SHARED_STATE
+from backend.executor.actions import QuarantineManager
 
 bp = Blueprint("alerts", __name__, url_prefix="/api")
 
@@ -45,3 +46,33 @@ def dismiss_alert():
             "success": False,
             "error": str(e)
         }), 400
+
+
+@bp.route("/alerts/quarantine", methods=["POST"])
+def quarantine_process():
+    """
+    Quarantine a malicious process executable by PID or path.
+
+    Expected JSON body example:
+    {
+      "pid": 1234,
+      "process_id": 1234,          # alternative key
+      "path": "C:/path/app.exe",
+      "process_path": "C:/path/app.exe",  # alternative key
+      "process_name": "app.exe",  # optional
+      "reason": "User initiated quarantine from alert"
+    }
+    """
+    try:
+        data = request.get_json(silent=True) or {}
+        pid = data.get("pid") if data.get("pid") is not None else data.get("process_id")
+        process_name = data.get("process_name")
+        path = data.get("path") if data.get("path") else data.get("process_path")
+
+        qm = QuarantineManager()
+        result, status = qm.quarantine_process(pid=pid, path=path, process_name=process_name)
+        return jsonify(result), status
+
+    except Exception as e:
+        LogManager.get().exception(f"Failed to quarantine process: {e}", source="alerts.quarantine")
+        return jsonify({"success": False, "error": str(e)}), 500

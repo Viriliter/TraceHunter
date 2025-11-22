@@ -1,5 +1,5 @@
 import { Component, OnInit, OnDestroy, ChangeDetectorRef, NgZone } from '@angular/core';
-import { NgClass, JsonPipe } from '@angular/common';
+import { NgClass, JsonPipe, CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { AlertService } from '../../services/alert.service';
 import { Alert } from '../../models/alert.model';
@@ -7,7 +7,7 @@ import { Alert } from '../../models/alert.model';
 @Component({
   selector: 'app-alerts',
   standalone: true,
-  imports: [NgClass, JsonPipe, FormsModule],
+  imports: [NgClass, JsonPipe, FormsModule, CommonModule],
   templateUrl: './alerts.component.html',
   styleUrls: ['./alerts.component.scss']
 })
@@ -134,11 +134,29 @@ export class AlertsComponent implements OnInit, OnDestroy {
 
   // Alert Actions
 
-  dismissAlert(alert: Alert): void {
-    if (!confirm(`Dismiss alert: ${alert.message}?\n\nFuture events from this process (by PID and/or path) will be ignored.`)) {
-      return;
-    }
+  // Modal state for dismiss
+  showDismissModal = false;
+  dismissTarget: Alert | null = null;
+  dismissBusy = false;
+  dismissError: string | null = null;
 
+  // Modal state for quarantine wizard
+  showQuarantineModal = false;
+  quarantineTarget: Alert | null = null;
+  quarantineBusy = false;
+  quarantineError: string | null = null;
+  quarantineSteps: { key: 'suspended'|'quarantined', label: string, status: 'pending'|'ok'|'fail' }[] = [];
+  quarantineResult: any = null;
+
+  dismissAlert(alert: Alert): void {
+    this.dismissTarget = alert;
+    this.dismissError = null;
+    this.showDismissModal = true;
+  }
+
+  confirmDismiss(): void {
+    if (!this.dismissTarget) return;
+    const alert = this.dismissTarget;
     // Prefer involved_* fields from backend payload; fallback to generic fields
     const pid = (alert.details as any)?.involved_process_id
       ?? alert.details?.process_id
@@ -149,45 +167,92 @@ export class AlertsComponent implements OnInit, OnDestroy {
       ?? alert.process_path;
 
     if (pid == null && !path) {
-      window.alert('Could not find PID or process path for this alert to dismiss.');
+      this.dismissError = 'Missing PID or process path to dismiss.';
       return;
     }
 
-    console.log('Dismissing alert:', alert.id, 'pid:', pid, 'path:', path);
-
+    this.dismissBusy = true;
     this.alertService.dismissAlert(pid as any, path || undefined).subscribe({
       next: (res) => {
-        console.log('Dismissed on backend:', res);
-        // Remove the alert from the list on success
+        // Remove alert and close modal
         this.alerts = this.alerts.filter(a => a.id !== alert.id);
         this.applyFilters();
-        window.alert('Alert dismissed. Future events for this PID/path will be ignored.');
+        this.dismissBusy = false;
+        this.showDismissModal = false;
+        this.dismissTarget = null;
       },
       error: (err) => {
         console.error('Failed to dismiss alert:', err);
-        window.alert('Failed to dismiss alert on the server. Please try again.');
+        this.dismissError = 'Failed to dismiss on server. Please try again.';
+        this.dismissBusy = false;
       }
     });
   }
 
-  quarantineProcess(alert: Alert): void {
-    const process_id = alert.details?.process_id || alert.process_id || alert.process_id;
-    const process_name = alert.details?.process_name || alert.process_name || alert.process_name;
+  closeDismissModal(): void {
+    if (this.dismissBusy) return; // prevent closing while busy to avoid double actions
+    this.showDismissModal = false;
+    this.dismissTarget = null;
+    this.dismissError = null;
+  }
 
-    if (!process_id && !process_name) {
-      window.alert('No process information found for this alert');
+  quarantineProcess(alert: Alert): void {
+    this.quarantineTarget = alert;
+    this.quarantineError = null;
+    this.quarantineResult = null;
+    this.quarantineSteps = [
+      { key: 'suspended', label: 'Suspending process', status: 'pending' },
+      { key: 'quarantined', label: 'Quarantining executable', status: 'pending' }
+    ];
+    this.showQuarantineModal = true;
+  }
+
+  startQuarantine(): void {
+    if (!this.quarantineTarget) return;
+    const alert = this.quarantineTarget;
+    // Prefer involved_* fields first, then fall back
+    const process_id = (alert.details as any)?.involved_process_id
+      ?? alert.details?.process_id
+      ?? alert.process_id;
+    const process_name = (alert.details as any)?.involved_process_name
+      ?? alert.details?.process_name
+      ?? alert.process_name;
+    const process_path = (alert.details as any)?.involved_process_path
+      ?? alert.details?.process_path
+      ?? alert.process_path;
+
+    if (!process_id && !process_path && !process_name) {
+      this.quarantineError = 'No process information found for this alert.';
       return;
     }
 
-    const processInfo = process_name
-      ? (process_id ? `${process_name} (PID: ${process_id})` : process_name)
-      : `PID: ${process_id}`;
+    this.quarantineBusy = true;
+    this.alertService.quarantineProcess(process_id as any, process_path || undefined, process_name || undefined, 'User requested from Alerts UI')
+      .subscribe({
+        next: (res) => {
+          this.quarantineResult = res;
+          // Update step badges based on booleans
+          this.quarantineSteps = this.quarantineSteps.map(s => ({
+            ...s,
+            status: res && res[s.key] ? 'ok' : 'fail'
+          }));
+          this.quarantineBusy = false;
+        },
+        error: (err) => {
+          console.error('Failed to quarantine process:', err);
+          this.quarantineError = 'Failed to execute quarantine. Please check logs.';
+          this.quarantineBusy = false;
+        }
+      });
+  }
 
-    if (confirm(`Quarantine process ${processInfo}?\n\nThis will isolate the process from the system to prevent further malicious activity.`)) {
-      console.log('Quarantining process:', processInfo);
-      window.alert('Process quarantine request sent. The process will be isolated from the system.');
-      // TODO: Call backend API to quarantine process
-    }
+  closeQuarantineModal(): void {
+    if (this.quarantineBusy) return;
+    this.showQuarantineModal = false;
+    this.quarantineTarget = null;
+    this.quarantineError = null;
+    this.quarantineResult = null;
+    this.quarantineSteps = [];
   }
 
   terminateProcess(alert: Alert): void {

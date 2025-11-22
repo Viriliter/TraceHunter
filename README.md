@@ -1,6 +1,8 @@
-# RANSOMWARE DETECTION TOOL
+# Trace Hunter - A Ransomware Detection Tool
 
-A real-time ransomware detection and monitoring system that uses Event Tracing for Windows (ETW) to detect suspicious file system operations, process activities, registry modifications, and network behaviors indicative of ransomware attacks.
+Trace Hunter is a real-time ransomware detection and monitoring system that uses Event Tracing for Windows (ETW) to 
+detect suspicious file system operations, process activities, registry modifications, and network behaviors indicative 
+of ransomware attacks.
 
 ## Features
 

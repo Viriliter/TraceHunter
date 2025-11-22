@@ -32,6 +32,181 @@
     </div>
   </div>
 
+    <!-- Dismiss Alert Modal -->
+  @if (showDismissModal) {
+    <div class="modal-overlay" (click)="closeDismissModal()">
+      <div class="backdrop"></div>
+      <div class="modal-dialog dismiss-modal" (click)="$event.stopPropagation()">
+        <div class="modal-icon-header">
+          <div class="modal-icon-wrapper success">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+          </div>
+        </div>
+        <div class="modal-header">
+          <h3>Dismiss Alert</h3>
+          <button class="close-button" (click)="closeDismissModal()" [disabled]="dismissBusy" title="Close">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+        <div class="modal-body">
+          <p class="modal-description">
+            Are you sure you want to dismiss this alert? Future events from the same process (by PID and/or path) will be ignored.
+          </p>
+
+          @if (dismissError) {
+            <div class="alert-message error">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+              </svg>
+              <span>{{ dismissError }}</span>
+            </div>
+          }
+        </div>
+        <div class="modal-footer">
+          <button class="btn-modal btn-cancel" (click)="closeDismissModal()" [disabled]="dismissBusy">
+            Cancel
+          </button>
+          <button class="btn-modal btn-confirm" (click)="confirmDismiss()" [disabled]="dismissBusy">
+            @if (dismissBusy) {
+              <svg class="spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </svg>
+            } @else {
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+              </svg>
+            }
+            Confirm Dismiss
+          </button>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- Quarantine Wizard Modal -->
+  @if (showQuarantineModal) {
+    <div class="modal-overlay" (click)="closeQuarantineModal()">
+      <div class="backdrop"></div>
+      <div class="modal-dialog quarantine-modal" (click)="$event.stopPropagation()">
+        <div class="modal-icon-header">
+          <div class="modal-icon-wrapper warning">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+            </svg>
+          </div>
+        </div>
+        <div class="modal-header">
+          <div class="modal-title-group">
+            <h3>Quarantine Process</h3>
+            <span class="modal-subtitle">Isolate suspicious process</span>
+          </div>
+          <button class="close-button" (click)="closeQuarantineModal()" [disabled]="quarantineBusy" title="Close">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+        <div class="modal-body">
+          <div class="info-banner">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                      d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <span>This will suspend the process, then quarantine its executable.</span>
+          </div>
+
+          <div class="quarantine-steps">
+            @for (step of quarantineSteps; track step.label) {
+              <div class="step-item" [class.active]="quarantineBusy && step.status === 'pending'"
+                   [class.completed]="step.status === 'ok'"
+                   [class.failed]="step.status === 'fail'">
+
+                <div class="step-icon">
+                  @if (step.status === 'pending' && quarantineBusy) {
+                    <svg class="spinner-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                      <circle cx="12" cy="12" r="10" stroke-width="3" stroke-dasharray="60" stroke-dashoffset="20" />
+                    </svg>
+                  }
+                  @if (step.status === 'ok') {
+                    <svg class="check-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7" />
+                    </svg>
+                  }
+                  @if (step.status === 'fail') {
+                    <svg class="error-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                  }
+                  @if (step.status === 'pending' && !quarantineBusy) {
+                    <div class="pending-dot"></div>
+                  }
+                </div>
+
+                <div class="step-label">{{ step.label }}</div>
+              </div>
+            }
+          </div>
+
+          @if (quarantineError) {
+            <div class="alert-message error">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                      d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732
+                      4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+              </svg>
+              <span>{{ quarantineError }}</span>
+            </div>
+          }
+
+          @if (quarantineResult && !quarantineBusy) {
+            <div class="operation-status">
+              @if (quarantineResult.success === true ) {
+                <div class="status-message success">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"
+                      d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                  <span>Operation Successfully Completed</span>
+                </div>
+              } @else {
+                <div class="status-message failed">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"
+                      d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                  <span>Operation Failed</span>
+                </div>
+              }
+            </div>
+          }
+        </div>
+
+        <div class="modal-footer">
+          <button class="btn-modal btn-cancel" (click)="closeQuarantineModal()" [disabled]="quarantineBusy">
+            {{ quarantineResult ? 'Close' : 'Cancel' }}
+          </button>
+          <button class="btn-modal btn-danger" (click)="startQuarantine()" [disabled]="quarantineBusy || quarantineResult?.success">
+            @if (quarantineBusy) {
+              <svg class="spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                  d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </svg>
+            }
+            Start Quarantine
+          </button>
+        </div>
+      </div>
+    </div>
+  }
+
   <!-- Alert Statistics -->
   <div class="alert-stats">
     <div class="stat-item">
