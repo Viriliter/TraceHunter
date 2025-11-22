@@ -557,6 +557,15 @@ class ProcessTree:
         Returns:
             Dictionary representation of the node
         """
+        # Determine if this process is dismissed (by PID or path)
+        dismissed_flag = False
+        try:
+            # Local import to avoid circulars during module load
+            from backend.core.shared_state import SHARED_STATE as _SHARED
+            dismissed_flag = _SHARED.is_dismissed(pid=node.pid, process_path=node.path)
+        except Exception:
+            dismissed_flag = False
+
         serialized = {
             "pid": node.pid,
             "ppid": node.ppid,
@@ -565,6 +574,8 @@ class ProcessTree:
             "creation_time": ProcessTree.serialize_datetime(node.creation_time),
             "is_active": node.is_active,
             "termination_time": ProcessTree.serialize_datetime(node.termination_time),
+            # Dismissal state (for UI labeling)
+            "dismissed": dismissed_flag,
 
             # Statistics
             "statistics": {
@@ -858,6 +869,7 @@ class DetectionEngine(BaseTask, ABC):
             if event_type != EventType.MONITOR:
                 return
 
+            from backend.core.shared_state import SHARED_STATE
             payload = event.get_payload()
             process_id = payload.get("process_id")
             process_name = payload.get("process_name")
@@ -868,6 +880,18 @@ class DetectionEngine(BaseTask, ABC):
             if not process_id or not process_name:
                 LogManager.get().trace(f"Skipping event with missing process info", source=self.task_name)
                 return
+
+            # Suppress processing if user dismissed this PID or executable path
+            try:
+                if SHARED_STATE.is_dismissed(pid=process_id, process_path=process_path):
+                    LogManager.get().trace(
+                        f"Skipping dismissed entity: pid={process_id}, path={process_path}",
+                        source=self.task_name
+                    )
+                    return
+            except Exception:
+                # Proceed normally on any unexpected error in dismissal check
+                pass
 
             # Log received events for debugging
             LogManager.get().trace(

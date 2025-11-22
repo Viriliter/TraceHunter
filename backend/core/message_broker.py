@@ -199,7 +199,7 @@ class MessageBroker:
                         # Block efficiently for a message with a built-in timeout to avoid busy-waiting.
                         # Using PubSub.get_message(timeout=...) performs an interruptible, low-CPU wait.
                         # We keep a finite timeout so we can periodically check stop_check.
-                        message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=5.0)
+                        message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=2.0)
 
                         if message is None:
                             # No message received, continue to next iteration (will check stop_check)

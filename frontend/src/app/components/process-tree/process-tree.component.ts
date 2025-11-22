@@ -11,6 +11,7 @@ interface ProcessNode {
   path: string | null;
   creation_time: string;
   is_active: boolean;
+  dismissed?: boolean; // flagged by backend when PID or path is dismissed
   children: number[];
   statistics: {
     files_created: number;

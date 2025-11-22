@@ -87,7 +87,19 @@ class NotificationHandler:
 
             pid = payload.get("involved_process_id") or payload.get("process_id")
 
-            # If PID is not present, fallback to immediate emit to avoid dropping alerts
+            # If the user has dismissed this PID or executable path, drop the alert silently
+            try:
+                from backend.core.shared_state import SHARED_STATE as _SHARED
+                if _SHARED.is_dismissed(pid=pid, process_path=payload.get("involved_process_path")):
+                    LogManager.get().trace(
+                        f"Dropping alert for dismissed entity pid={pid}, path={payload.get('involved_process_path')}",
+                        source="NotificationHandler"
+                    )
+                    continue
+            except Exception:
+                pass
+
+            # If PID is not present, fallback to immediately emit to avoid dropping alerts
             if pid is None:
                 SHARED_STATE.alerts_store.append(alert_obj)
                 self.socketio.emit("new_alert", alert_obj)

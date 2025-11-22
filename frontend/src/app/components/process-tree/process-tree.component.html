@@ -113,6 +113,9 @@
               {{ node.process.name }}
             </span>
             <span class="process-pid">PID: {{ node.process.pid }}</span>
+            <span class="dismissed-badge" *ngIf="node.process.dismissed" title="Dismissed: events ignored">
+              Dismissed
+            </span>
             <span class="process-status" [class.active]="node.process.is_active">
               {{ node.process.is_active ? 'ACTIVE' : 'INACTIVE' }}
             </span>

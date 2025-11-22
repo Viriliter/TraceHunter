@@ -46,8 +46,8 @@ A real-time ransomware detection and monitoring system that uses Event Tracing f
 
 ### 1. Clone the Repository
 ```bash
-git clone https://github.com/Viriliter/ransomware-detection.git
-cd ransomware-detection
+git clone https://github.com/Viriliter/RansomwareDetector.git
+cd RansomwareDetector
 ```
 
 ### 2. Set Up Python Environment

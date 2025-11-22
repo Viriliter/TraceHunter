@@ -135,14 +135,39 @@ export class AlertsComponent implements OnInit, OnDestroy {
   // Alert Actions
 
   dismissAlert(alert: Alert): void {
-    if (confirm(`Dismiss alert: ${alert.message}?`)) {
-      console.log('Dismissing alert:', alert.id);
-      // Remove the alert from the list
-      const currentAlerts = this.alerts.filter(a => a.id !== alert.id);
-      this.alerts = currentAlerts;
-      this.applyFilters();
-      // TODO: Call backend API to dismiss alert
+    if (!confirm(`Dismiss alert: ${alert.message}?\n\nFuture events from this process (by PID and/or path) will be ignored.`)) {
+      return;
     }
+
+    // Prefer involved_* fields from backend payload; fallback to generic fields
+    const pid = (alert.details as any)?.involved_process_id
+      ?? alert.details?.process_id
+      ?? alert.process_id;
+
+    const path = (alert.details as any)?.involved_process_path
+      ?? alert.details?.process_path
+      ?? alert.process_path;
+
+    if (pid == null && !path) {
+      window.alert('Could not find PID or process path for this alert to dismiss.');
+      return;
+    }
+
+    console.log('Dismissing alert:', alert.id, 'pid:', pid, 'path:', path);
+
+    this.alertService.dismissAlert(pid as any, path || undefined).subscribe({
+      next: (res) => {
+        console.log('Dismissed on backend:', res);
+        // Remove the alert from the list on success
+        this.alerts = this.alerts.filter(a => a.id !== alert.id);
+        this.applyFilters();
+        window.alert('Alert dismissed. Future events for this PID/path will be ignored.');
+      },
+      error: (err) => {
+        console.error('Failed to dismiss alert:', err);
+        window.alert('Failed to dismiss alert on the server. Please try again.');
+      }
+    });
   }
 
   quarantineProcess(alert: Alert): void {

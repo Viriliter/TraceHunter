@@ -4,7 +4,7 @@ Version and credit information for RansomwareDetector
 
 __version__ = "1.0.0"
 __author__ = "Viriliter"
-__github__ = "https://github.com/Viriliter"
+__github__ = "https://github.com/Viriliter/RansomwareDetector"
 __project_name__ = "TraceHunter - Ransomware Detector"
 __license__ = "MIT"
 __description__ = "Advanced ransomware detection and monitoring system"
