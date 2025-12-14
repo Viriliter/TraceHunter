@@ -302,7 +302,7 @@ class TestFilesystemEventHandling:
 
         await detection_engine._handle_filesystem_event(node, FilesystemMonitor.ActivityTypes.FILE_CREATION, details, event)
 
-        assert 'locked' in node.file_extensions_modified
+        assert '.locked' in node.file_extensions_modified
         assert node.suspicion_score >= 15.0
 
     def _create_mock_event(self, provider, activity, details, process_id):

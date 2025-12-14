@@ -87,7 +87,7 @@ class FilesystemMonitor(BaseMonitor):
         return -sum((count / total) * math.log2(count / total) for count in counter.values())
 
     @staticmethod
-    @timed
+    #@timed
     def scan_entropy_mmap(file_path, block_size=4096, max_blocks=10):
         """Optimized entropy scan - only scan first N blocks for performance"""
         entropies = []
@@ -143,7 +143,7 @@ class FilesystemMonitor(BaseMonitor):
             return False
 
     def _cleanup_old_trackers(self) -> None:
-        """Periodically cleanup old entries from tracking dictionaries"""
+        """Periodically clean up old entries from tracking dictionaries"""
         current_time = datetime.now()
 
         # Only cleanup every N seconds
@@ -341,7 +341,7 @@ class FilesystemMonitor(BaseMonitor):
         }
 
     #@trace_calls(source="FilesystemMonitor")
-    @timed
+    #@timed
     def _callback(self, event: Tuple[int, Any]) -> None:
         resolved_event = self.resolve_etw_event(event)
 
@@ -387,7 +387,7 @@ class FilesystemMonitor(BaseMonitor):
         _, ext = os.path.splitext(file_path.lower())
 
         # Periodic cleanup of old tracking data
-        self._cleanup_process_trackers()
+        self._cleanup_old_trackers()
 
         # Check if this process is marked as safe (consistently creates short-lived files)
         if self._is_safe_process(pid):
@@ -489,7 +489,7 @@ class FilesystemMonitor(BaseMonitor):
         self._process_file_event(resolved_event, self.ActivityTypes.FILE_DELETION)
 
     #@trace_calls(source="FilesystemMonitor")
-    @timed
+    #@timed
     def _process_file_event(self, resolved_event: dict, activity_name: str) -> None:
         """Process a file system event"""
         file_path = resolved_event.get("file_path")
