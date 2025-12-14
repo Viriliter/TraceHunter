@@ -76,7 +76,3 @@ detection:
   max_events_per_process: 1000
 response:
   auto_response_enabled: false
-config_hash:
-  algorithm: sha256
-  hash: 26c1368ce42519fa8160bd1b0dc193af3e48f67340319a48b513241b98b53624
-  timestamp: '2025-11-23T02:51:53.535465'

@@ -291,7 +291,7 @@ class SystemIndexer:
             return True
 
     def load_index(self) -> bool:
-        """Load existing index from file and verify integrity"""
+        """Load existing index from file"""
         try:
             with open(self.INDEX_FILE, 'r', encoding='utf-8') as f:
                 self._index_data = json.load(f)
@@ -301,16 +301,6 @@ class SystemIndexer:
                 source="SystemIndexer"
             )
 
-            # Verify integrity of loaded index
-            integrity_valid = self.verify_index_integrity()
-
-            if not integrity_valid:
-                LogManager.get().warning(
-                    "Index integrity verification failed or not available. "
-                    "Consider re-indexing for security.",
-                    source="SystemIndexer"
-                )
-                # Continue using the index but warn user
 
             with self._lock:
                 self._indexing_complete = True
@@ -332,14 +322,12 @@ class SystemIndexer:
             return False
 
     def save_index(self) -> bool:
-        """Save index to file with integrity hash"""
+        """Save index to file"""
         try:
-            from backend.utils.utility import calculate_data_hash
-
-            # Create a copy of data without the hash field for initial save
+            # Create a copy of data without the hash field
             data_to_save = self._index_data.copy()
 
-            # Remove existing index_hash if present (for re-indexing scenarios)
+            # Remove existing index_hash if present
             data_to_save.pop("index_hash", None)
 
             # Convert HashAlgorithm enum keys to strings in executables
@@ -359,29 +347,16 @@ class SystemIndexer:
                     executables_converted[exe_path] = exe_info_copy
                 data_to_save["executables"] = executables_converted
 
-            # Convert to JSON string (deterministic ordering for consistent hashing)
-            json_string = json.dumps(data_to_save, indent=2, sort_keys=True)
-
-            # Calculate SHA256 hash of the JSON content
-            index_hash = calculate_data_hash(json_string, algorithm=HashAlgorithm.SHA256)
-
-            # Add hash to the data
-            data_to_save["index_hash"] = {
-                "algorithm": HashAlgorithm.SHA256.value,
-                "hash": index_hash,
-                "timestamp": datetime.now().isoformat()
-            }
-
             # Write to file
             with open(self.INDEX_FILE, 'w', encoding='utf-8') as f:
                 json.dump(data_to_save, f, indent=2)
 
             LogManager.get().info(
-                f"Saved system index to {self.INDEX_FILE} (SHA256: {index_hash[:16]}...)",
+                f"Saved system index to {self.INDEX_FILE}",
                 source="SystemIndexer"
             )
 
-            # Update internal data with hash
+            # Update internal data
             self._index_data = data_to_save
 
             return True
@@ -389,93 +364,6 @@ class SystemIndexer:
         except Exception as e:
             LogManager.get().error(
                 f"Failed to save index: {e}",
-                source="SystemIndexer"
-            )
-            return False
-
-    def verify_index_integrity(self) -> bool:
-        """
-        Verify the integrity of the loaded index by checking its hash.
-
-        Returns:
-            True if hash is valid, False if invalid or missing
-        """
-        try:
-            from backend.utils.utility import calculate_data_hash
-
-            if not self._index_data:
-                LogManager.get().warning(
-                    "No index data loaded to verify",
-                    source="SystemIndexer"
-                )
-                return False
-
-            # Get stored hash
-            stored_hash_info = self._index_data.get("index_hash")
-            if not stored_hash_info:
-                LogManager.get().warning(
-                    "No integrity hash found in index file (older version?)",
-                    source="SystemIndexer"
-                )
-                return False
-
-            stored_hash = stored_hash_info.get("hash")
-            algorithm_value = stored_hash_info.get("algorithm", None)
-
-            if algorithm_value is None:
-                return False
-
-            if isinstance(algorithm_value, str):
-                algorithm = HashAlgorithm(algorithm_value.lower())
-            else:
-                algorithm = algorithm_value
-
-            if not stored_hash:
-                LogManager.get().warning(
-                    "Invalid hash format in index file",
-                    source="SystemIndexer"
-                )
-                return False
-
-            # Create copy without hash for verification
-            data_for_verification = self._index_data.copy()
-            data_for_verification.pop("index_hash", None)
-
-            # Calculate hash of current data
-            json_string = json.dumps(data_for_verification, indent=2, sort_keys=True)
-            calculated_hash = calculate_data_hash(json_string, algorithm=algorithm)
-
-            # Compare hashes
-            if calculated_hash == stored_hash:
-                LogManager.get().info(
-                    f"Index integrity verified ({algorithm.value.upper()}: {calculated_hash[:16]}...)",
-                    source="SystemIndexer"
-                )
-                return True
-            else:
-                LogManager.get().error(
-                    f"Index integrity check FAILED! File may have been tampered with.\n"
-                    f"  Expected: {stored_hash[:32]}...\n"
-                    f"  Calculated: {calculated_hash[:32]}...",
-                    source="SystemIndexer"
-                )
-
-                # Send notification about integrity failure
-                self._send_notification(
-                    severity="Error",
-                    title="Index Integrity Check Failed",
-                    message="The integrity check of the system index has failed. The index may have been tampered with.",
-                    data={
-                        "expected_hash": stored_hash,
-                        "calculated_hash": calculated_hash,
-                    }
-                )
-
-                return False
-
-        except Exception as e:
-            LogManager.get().error(
-                f"Error verifying index integrity: {e}",
                 source="SystemIndexer"
             )
             return False

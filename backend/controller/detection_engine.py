@@ -38,6 +38,10 @@ class RuleMatch:
     related_event_ids: List[str] = field(default_factory=list)
 
 
+# Maximum suspicion score limit to prevent runaway scores
+MAX_SUSPICION_SCORE = 300.0
+
+
 @dataclass
 class ProcessNode:
     """Represents a process in the process tree with tracking capabilities"""
@@ -105,6 +109,15 @@ class ProcessNode:
     suspicion_score: float = 0.0
     threat_level: str = "Low"
     matched_rules: List[RuleMatch] = field(default_factory=list)
+
+    # Child behavior tracking for parent process detection
+    # Tracks what suspicious behaviors children exhibited
+    # Format: {behavior_category: {child_pid: count}}
+    children_behavior_patterns: Dict[str, Dict[int, int]] = field(default_factory=dict)
+    # Total count of suspicious children
+    suspicious_children_count: int = 0
+    # Unique suspicious children PIDs
+    suspicious_children_pids: Set[int] = field(default_factory=set)
 
     # Temporal tracking
     last_activity_time: datetime = field(default_factory=datetime.now)
@@ -238,14 +251,24 @@ class ProcessTree:
         """Get the parent process node"""
         node = self._processes.get(pid)
         if node and node.ppid:
-            return self._processes.get(node.ppid)
+            parent = self._processes.get(node.ppid)
+            if parent:
+                return parent
+            # Parent not in tree - try to add it
+            try:
+                self.add_parent_chain(node.ppid, max_depth=3)
+                return self._processes.get(node.ppid)
+            except Exception:
+                pass
         return None
 
     def get_ancestors(self, pid: int) -> List[ProcessNode]:
         """Get all ancestors up to the root process"""
         ancestors = []
+        visited = set()  # Prevent infinite loops
         current = self.get_parent(pid)
-        while current:
+        while current and current.pid not in visited:
+            visited.add(current.pid)
             ancestors.append(current)
             current = self.get_parent(current.pid)
         return ancestors
@@ -910,7 +933,12 @@ class DetectionEngine(BaseTask, ABC):
             )
 
             # Ensure the process is tracked in the tree
-            ppid = resolve_ppid(process_id)
+            # First try to get PPID from event details (Sysmon preserves this even after termination)
+            ppid = details.get("parent_process_id")
+            if not ppid:
+                # Fallback to psutil (only works if process is still running)
+                ppid = resolve_ppid(process_id)
+
             process_node = self.process_tree.add_process(
                 pid=process_id,
                 ppid=ppid,
@@ -1266,15 +1294,20 @@ class DetectionEngine(BaseTask, ABC):
                         process_node.suspicion_score += crypto_score
 
                         LogManager.get().warning(
-                            f".NET crypto API usage detected in PowerShell: {process_node.name} (PID: {process_node.pid}) - "
+                            f".NET crypto API usage detected in PowerShell: {process_node.name} (PID: {process_node.pid}, PPID: {process_node.ppid}) - "
                             f"Patterns: {', '.join(crypto_patterns_found[:3])} (Score: +{crypto_score})",
                             source=self.task_name
                         )
 
                         # Propagate to parents - crypto API usage indicates encryption
+                        # Use higher multiplier (0.85) since crypto is critical behavior
+                        LogManager.get().debug(
+                            f"Attempting to propagate {crypto_score * 0.85:.1f} points from {process_node.name} (PID: {process_node.pid}, PPID: {process_node.ppid})",
+                            source=self.task_name
+                        )
                         self._propagate_score_to_ancestors(
                             process_node,
-                            crypto_score * 0.7,
+                            crypto_score * 0.85,
                             f"Child used .NET crypto APIs: {', '.join(crypto_patterns_found[:2])}"
                         )
 
@@ -2214,28 +2247,116 @@ class DetectionEngine(BaseTask, ABC):
         encryption. The parent process (ransomware launcher) should accumulate suspicion from
         its children to properly identify the attack orchestrator.
 
+        This function also tracks BEHAVIOR PATTERNS across children. If multiple children
+        exhibit the same suspicious behavior (e.g., all creating encrypted files), the parent
+        gets additional bonus points as this indicates coordinated malicious activity.
+
         Args:
             process_node: The child process that triggered the suspicious activity
             base_score: Base score to add to ancestors (decays with distance)
-            reason: Description of why the score is being propagated
+            reason: Description of why the score is being propagated (used as behavior category)
             max_depth: Maximum number of ancestor levels to propagate (default: 3)
         """
+        # First, ensure the parent chain exists in the process tree
+        # This is critical - if parents aren't in the tree, propagation won't work!
+        if process_node.ppid and process_node.ppid not in self.process_tree.get_all_processes():
+            self.process_tree.add_parent_chain(process_node.ppid, max_depth=5)
+
         ancestors = self.process_tree.get_ancestors(process_node.pid)
 
+        # Debug logging if no ancestors found
+        if not ancestors and process_node.ppid:
+            LogManager.get().debug(
+                f"No ancestors found for {process_node.name} (PID: {process_node.pid}, PPID: {process_node.ppid}) - "
+                f"Parent may not be in process tree",
+                source=self.task_name
+            )
+            # Try to add parent and get ancestors again
+            self.process_tree.add_parent_chain(process_node.ppid, max_depth=5)
+            ancestors = self.process_tree.get_ancestors(process_node.pid)
+
+        if not ancestors:
+            LogManager.get().trace(
+                f"Still no ancestors for {process_node.name} (PID: {process_node.pid}) after adding parent chain",
+                source=self.task_name
+            )
+            return
+
+        # Log successful ancestor discovery
+        ancestor_info = [(a.name, a.pid) for a in ancestors[:max_depth]]
+        LogManager.get().debug(
+            f"Found {len(ancestors)} ancestors for {process_node.name} (PID: {process_node.pid}): {ancestor_info}",
+            source=self.task_name
+        )
+
+        # Extract behavior category from reason (e.g., "Child created ransomware file" -> "ransomware_file")
+        behavior_category = self._extract_behavior_category(reason)
+
+        # Critical behaviors get higher propagation multiplier
+        critical_behaviors = {
+            'crypto_usage', 'ransomware_extension', 'shadow_copy_deletion',
+            'ransom_note', 'av_tampering', 'data_exfiltration', 'tor_usage'
+        }
+        is_critical = behavior_category in critical_behaviors
+
         for i, ancestor in enumerate(ancestors[:max_depth]):
-            # Score decays with distance: parent gets a full score, grandparent gets 70%, etc.
-            decay_factor = 0.7 ** i
+            # Score decays with distance, but critical behaviors decay slower
+            if is_critical:
+                decay_factor = 0.85 ** i  # 85% retention for critical behaviors
+            else:
+                decay_factor = 0.7 ** i   # 70% retention for normal behaviors
+
             propagated_score = base_score * decay_factor
 
             if propagated_score < 1.0:
                 break  # Stop if the score becomes negligible
 
+            # Add base propagated score
+            old_score = ancestor.suspicion_score
             ancestor.suspicion_score += propagated_score
 
-            # Track that this ancestor has suspicious children
-            if not hasattr(ancestor, 'suspicious_children_count'):
-                ancestor.suspicious_children_count = 0
-            ancestor.suspicious_children_count += 1
+            # HARD CAP: Limit maximum suspicion score
+            if ancestor.suspicion_score > MAX_SUSPICION_SCORE:
+                ancestor.suspicion_score = MAX_SUSPICION_SCORE
+
+            # Log every score propagation for debugging
+            LogManager.get().info(
+                f"Score propagated to {ancestor.name} (PID: {ancestor.pid}): "
+                f"+{propagated_score:.1f} (was {old_score:.1f}, now {ancestor.suspicion_score:.1f}) - {reason[:50]}",
+                source=self.task_name
+            )
+
+            # Skip further processing if already at max score
+            if old_score >= MAX_SUSPICION_SCORE:
+                continue
+
+            # Track this child as suspicious
+            ancestor.suspicious_children_pids.add(process_node.pid)
+            ancestor.suspicious_children_count = len(ancestor.suspicious_children_pids)
+
+            # Track behavior pattern: which children did what
+            if behavior_category not in ancestor.children_behavior_patterns:
+                ancestor.children_behavior_patterns[behavior_category] = {}
+
+            if process_node.pid not in ancestor.children_behavior_patterns[behavior_category]:
+                ancestor.children_behavior_patterns[behavior_category][process_node.pid] = 0
+            ancestor.children_behavior_patterns[behavior_category][process_node.pid] += 1
+
+            # Calculate pattern-based bonuses (higher for critical behaviors)
+            # Skip if already at max score
+            if ancestor.suspicion_score < MAX_SUSPICION_SCORE:
+                pattern_bonus = self._calculate_pattern_bonus(ancestor, behavior_category, process_node.pid, is_critical)
+                if pattern_bonus > 0:
+                    ancestor.suspicion_score += pattern_bonus
+                    # Apply cap after bonus
+                    if ancestor.suspicion_score > MAX_SUSPICION_SCORE:
+                        ancestor.suspicion_score = MAX_SUSPICION_SCORE
+                    LogManager.get().warning(
+                        f"Coordinated attack pattern detected for {ancestor.name} (PID: {ancestor.pid}) - "
+                        f"Behavior: {behavior_category}, Children involved: {len(ancestor.children_behavior_patterns[behavior_category])}, "
+                        f"Pattern bonus: +{pattern_bonus:.1f}",
+                        source=self.task_name
+                    )
 
             # Log significant propagations
             if propagated_score >= 5.0:
@@ -2244,18 +2365,198 @@ class DetectionEngine(BaseTask, ABC):
                     source=self.task_name
                 )
 
-            # Extra bonus if the parent has multiple suspicious children (coordinated attack pattern)
-            if ancestor.suspicious_children_count >= 3:
-                bonus = 10.0
-                ancestor.suspicion_score += bonus
-                LogManager.get().warning(
-                    f"Multiple suspicious children detected for {ancestor.name} (PID: {ancestor.pid}) - "
-                    f"count: {ancestor.suspicious_children_count}, added {bonus} points",
-                    source=self.task_name
-                )
+            # Check for multiple suspicious children (general bonus)
+            self._check_multiple_children_bonus(ancestor)
+
+            # NEW: Also propagate a portion of the child's TOTAL suspicion score
+            # This ensures high-scoring children properly elevate their parent
+            self._propagate_child_total_score(ancestor, process_node, i)
 
             # Update the ancestor's threat level after score change
             self._update_threat_level(ancestor)
+
+    def _extract_behavior_category(self, reason: str) -> str:
+        """
+        Extract a normalized behavior category from the reason string.
+        This allows grouping similar behaviors for pattern detection.
+        """
+        reason_lower = reason.lower()
+
+        # Map common reasons to behavior categories
+        category_mappings = {
+            'ransomware': 'ransomware_extension',
+            'encrypted': 'encryption',
+            'crypto': 'crypto_usage',
+            'shadow': 'shadow_copy_deletion',
+            'ransom note': 'ransom_note',
+            'high-entropy': 'high_entropy_files',
+            'persistence': 'persistence',
+            'defender': 'av_tampering',
+            'wallpaper': 'wallpaper_change',
+            'port scan': 'port_scanning',
+            'beacon': 'c2_beaconing',
+            'exfiltrat': 'data_exfiltration',
+            'tor': 'tor_usage',
+            'dns tunnel': 'dns_tunneling',
+            'obfuscat': 'obfuscation',
+            'suspicious module': 'suspicious_module',
+            'unsigned': 'unsigned_process',
+            'network': 'suspicious_network',
+        }
+
+        for keyword, category in category_mappings.items():
+            if keyword in reason_lower:
+                return category
+
+        # Default: use first few words as category
+        return reason_lower.replace(' ', '_')[:30]
+
+    def _calculate_pattern_bonus(self, ancestor: ProcessNode, behavior_category: str, child_pid: int, is_critical: bool = False) -> float:
+        """
+        Calculate bonus points when multiple children exhibit the same behavior.
+
+        This is critical for detecting coordinated attacks where the parent spawns
+        multiple children that each do "low score" activities, but together they
+        indicate malicious orchestration.
+
+        Args:
+            ancestor: The parent process receiving the bonus
+            behavior_category: The type of behavior exhibited
+            child_pid: The child process that triggered this
+            is_critical: Whether this is a critical security behavior (higher bonuses)
+        """
+        pattern_data = ancestor.children_behavior_patterns.get(behavior_category, {})
+        unique_children_with_behavior = len(pattern_data)
+
+        # Bonus tiers based on number of unique children with same behavior
+        # Critical behaviors get 1.5x bonus
+        multiplier = 1.5 if is_critical else 1.0
+        bonus = 0.0
+
+        if unique_children_with_behavior == 2:
+            # First pattern match - 2 children doing same thing
+            bonus = 20.0 * multiplier
+        elif unique_children_with_behavior == 3:
+            # 3 children - strong pattern
+            bonus = 30.0 * multiplier
+        elif unique_children_with_behavior == 4:
+            # 4 children - very suspicious
+            bonus = 40.0 * multiplier
+        elif unique_children_with_behavior >= 5:
+            # 5+ children - definitely coordinated attack
+            bonus = (50.0 + (unique_children_with_behavior - 5) * 10.0) * multiplier
+
+        # Cap the bonus at 100 for critical, 75 for normal
+        max_bonus = 100.0 if is_critical else 75.0
+        bonus = min(bonus, max_bonus)
+
+        # Only give bonus once per threshold crossing
+        # Track what bonuses we've already given
+        if not hasattr(ancestor, '_pattern_bonuses_given'):
+            ancestor._pattern_bonuses_given = {}
+
+        bonus_key = f"{behavior_category}_{unique_children_with_behavior}"
+        if bonus_key in ancestor._pattern_bonuses_given:
+            return 0.0  # Already gave this bonus
+
+        if bonus > 0:
+            ancestor._pattern_bonuses_given[bonus_key] = True
+
+        return bonus
+
+    def _propagate_child_total_score(self, ancestor: ProcessNode, child: ProcessNode, depth: int) -> None:
+        """
+        Propagate a portion of the child's TOTAL suspicion score to the parent.
+
+        This ensures that if a child accumulates a high score (e.g., 48 points),
+        the parent also receives a significant portion of that score, not just
+        the individual event scores.
+
+        This is called periodically as child scores accumulate.
+        """
+        # Skip if already at max score
+        if ancestor.suspicion_score >= MAX_SUSPICION_SCORE:
+            return
+
+        # Track which children's scores we've already propagated at which level
+        if not hasattr(ancestor, '_child_score_propagation_levels'):
+            ancestor._child_score_propagation_levels = {}
+
+        child_key = child.pid
+
+        # Define score thresholds that trigger additional propagation
+        thresholds = [20, 30, 40, 50, 75, 100]
+
+        for threshold in thresholds:
+            if child.suspicion_score >= threshold:
+                propagation_key = f"{child_key}_{threshold}"
+
+                if propagation_key not in ancestor._child_score_propagation_levels:
+                    # Calculate how much to propagate based on threshold and depth
+                    # Higher thresholds = more propagation
+                    propagation_percent = {
+                        20: 0.15,   # 15% of child score at 20+ threshold
+                        30: 0.20,   # 20% at 30+
+                        40: 0.25,   # 25% at 40+
+                        50: 0.30,   # 30% at 50+
+                        75: 0.35,   # 35% at 75+
+                        100: 0.40,  # 40% at 100+
+                    }
+
+                    percent = propagation_percent.get(threshold, 0.15)
+                    decay = 0.8 ** depth  # Less decay for total score propagation
+
+                    additional_score = child.suspicion_score * percent * decay
+
+                    if additional_score >= 5.0:  # Only propagate if significant
+                        ancestor.suspicion_score += additional_score
+                        # Apply cap after propagation
+                        if ancestor.suspicion_score > MAX_SUSPICION_SCORE:
+                            ancestor.suspicion_score = MAX_SUSPICION_SCORE
+                        ancestor._child_score_propagation_levels[propagation_key] = True
+
+                        LogManager.get().warning(
+                            f"High-scoring child detected for {ancestor.name} (PID: {ancestor.pid}) - "
+                            f"Child {child.name} (PID: {child.pid}) score: {child.suspicion_score:.1f}, "
+                            f"Additional propagation: +{additional_score:.1f}",
+                            source=self.task_name
+                        )
+
+    def _check_multiple_children_bonus(self, ancestor: ProcessNode) -> None:
+        """
+        Give bonus for having multiple unique suspicious children,
+        regardless of behavior type.
+        """
+        # Skip if already at max score
+        if ancestor.suspicion_score >= MAX_SUSPICION_SCORE:
+            return
+
+        if not hasattr(ancestor, '_children_count_bonuses_given'):
+            ancestor._children_count_bonuses_given = set()
+
+        unique_children = ancestor.suspicious_children_count
+
+        # Bonus tiers for total unique suspicious children
+        bonuses = {
+            3: 10.0,   # 3 suspicious children
+            5: 15.0,   # 5 suspicious children
+            10: 25.0,  # 10 suspicious children
+            20: 40.0,  # 20 suspicious children
+        }
+
+        for threshold, bonus in bonuses.items():
+            if unique_children >= threshold and threshold not in ancestor._children_count_bonuses_given:
+                ancestor.suspicion_score += bonus
+                # Apply cap after bonus
+                if ancestor.suspicion_score > MAX_SUSPICION_SCORE:
+                    ancestor.suspicion_score = MAX_SUSPICION_SCORE
+                ancestor._children_count_bonuses_given.add(threshold)
+                LogManager.get().warning(
+                    f"Multiple suspicious children for {ancestor.name} (PID: {ancestor.pid}) - "
+                    f"Unique suspicious children: {unique_children}, Bonus: +{bonus:.1f}",
+                    source=self.task_name
+                )
+
 
     def _update_threat_level(self, process_node: ProcessNode) -> None:
         """
