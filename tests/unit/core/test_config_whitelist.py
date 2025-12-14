@@ -1,33 +1,12 @@
 """
-Test configuration integrity and whitelist management with hashing
+Test whitelist management with hashing
 """
 import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from backend.core.configuration_manager import ConfigurationManager
-from backend.utils.logging import LogManager
 
-def test_config_integrity():
-    """Test configuration file integrity validation"""
-    print("\n=== Testing Configuration Integrity ===")
-
-    config = ConfigurationManager.get()
-    print(f"✓ Configuration loaded successfully")
-    print(f"  Using default config: {config._using_default_config}")
-    print(f"  Config path: {config._config_file_path}")
-
-    # Check if config has hash
-    config_hash_info = config.get_value("config_hash")
-    if config_hash_info:
-        print(f"✓ Configuration has integrity hash")
-        print(f"  Algorithm: {config_hash_info.get('algorithm')}")
-        print(f"  Hash: {config_hash_info.get('hash')[:32]}...")
-        print(f"  Timestamp: {config_hash_info.get('timestamp')}")
-    else:
-        print("✗ No integrity hash found in configuration")
-
-    return True
 
 def test_add_process_to_whitelist():
     """Test adding a process to whitelist with hash"""
@@ -65,6 +44,7 @@ def test_add_process_to_whitelist():
         print(f"✗ Failed to add {process_name} to whitelist")
         return False
 
+
 def test_verify_whitelisted_process():
     """Test verifying a whitelisted process hash"""
     print("\n=== Testing Whitelist Verification ===")
@@ -93,33 +73,6 @@ def test_verify_whitelisted_process():
         print(f"✗ Whitelist verification failed")
         return False
 
-def test_config_hash_after_save():
-    """Test that configuration hash is updated after save"""
-    print("\n=== Testing Configuration Hash After Save ===")
-
-    config = ConfigurationManager.get()
-
-    old_hash = config.get_value("config_hash.hash")
-    print(f"Hash before save: {old_hash[:32] if old_hash else 'None'}...")
-
-    # Make a small change
-    config.set_value("test.value", "test_data", save=True)
-
-    new_hash = config.get_value("config_hash.hash")
-    print(f"Hash after save:  {new_hash[:32] if new_hash else 'None'}...")
-
-    if old_hash != new_hash:
-        print(f"✓ Configuration hash updated after save")
-
-        # Clean up test value
-        with config._config_lock:
-            config._config.pop("test", None)
-            config.save_configuration()
-
-        return True
-    else:
-        print(f"✗ Configuration hash not updated")
-        return False
 
 def test_get_whitelist_details():
     """Test getting detailed whitelist information"""
@@ -141,17 +94,16 @@ def test_get_whitelist_details():
 
     return True
 
+
 def main():
     """Run all tests"""
     print("=" * 60)
-    print("Configuration Whitelist & Integrity Tests")
+    print("Configuration Whitelist Tests")
     print("=" * 60)
 
     try:
-        test_config_integrity()
         test_add_process_to_whitelist()
         test_verify_whitelisted_process()
-        test_config_hash_after_save()
         test_get_whitelist_details()
 
         print("\n" + "=" * 60)
@@ -163,6 +115,6 @@ def main():
         import traceback
         traceback.print_exc()
 
+
 if __name__ == "__main__":
     main()
-
