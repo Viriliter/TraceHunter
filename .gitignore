@@ -71,3 +71,4 @@ config.yaml
 Thumbs.db
 desktop.ini
 
+/tools/simulation/test_files/
