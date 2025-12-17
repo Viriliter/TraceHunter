@@ -142,33 +142,15 @@ class TestConfigurationAccess:
 
     def test_get_existing_key(self, config_manager):
         """Test getting existing configuration key"""
-        # Check if get method exists with dot notation support
-        if hasattr(config_manager, 'get') and callable(config_manager.get):
-            try:
-                value = config_manager.get('application.name')
-                if value is not None:
-                    assert value == 'TestApp'
-                else:
-                    # Method exists but may not support dot notation
-                    pytest.skip("Configuration get method doesn't support dot notation")
-            except (KeyError, TypeError):
-                pytest.skip("Configuration get method not implemented as expected")
-        else:
-            pytest.skip("Configuration get method not available")
+        # ConfigurationManager uses get_value method with dot notation
+        value = config_manager.get_value('application.name')
+        assert value == 'TestApp', f"Expected 'TestApp', got '{value}'"
 
     def test_get_nested_key(self, config_manager):
         """Test getting nested configuration key"""
-        if hasattr(config_manager, 'get') and callable(config_manager.get):
-            try:
-                value = config_manager.get('network.backend.port')
-                if value is not None:
-                    assert value == 8080
-                else:
-                    pytest.skip("Configuration get method doesn't support dot notation")
-            except (KeyError, TypeError):
-                pytest.skip("Configuration get method not implemented as expected")
-        else:
-            pytest.skip("Configuration get method not available")
+        # ConfigurationManager uses get_value method with dot notation
+        value = config_manager.get_value('network.backend.port')
+        assert value == 8080, f"Expected 8080, got '{value}'"
 
 
 class TestConfigurationPaths:

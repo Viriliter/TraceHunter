@@ -750,6 +750,38 @@ class TestDetectionRules:
         assert 'details' in result
 
     @pytest.mark.asyncio
+    async def test_check_lotl_tool_abuse_git_not_flagged(self, detection_engine):
+        """Test that legitimate Git commands are not flagged as LOTL abuse"""
+        tree = detection_engine.process_tree
+        node = tree.add_process(pid=1234, ppid=100, name="git.exe", auto_fill_parents=False)
+
+        # Real Git command that was triggering false positive
+        node.command_line = 'git.exe -c core.quotepath=false -c log.showSignature=false reflog --max-count 50 --grep-reflog checkout: --'
+
+        result = await detection_engine._check_lotl_tool_abuse(node, datetime.now())
+        assert result['detected'] is False, "Git.exe should not be flagged as LOTL abuse"
+
+    @pytest.mark.asyncio
+    async def test_check_lotl_tool_abuse_developer_tools_excluded(self, detection_engine):
+        """Test that legitimate developer tools are excluded from LOTL detection"""
+        tree = detection_engine.process_tree
+
+        # Test various developer tools
+        developer_tools = [
+            ("node.exe", "node.exe server.js --port 3000"),
+            ("python.exe", "python.exe -m pip install requests"),
+            ("docker.exe", "docker.exe run -d nginx"),
+            ("code.exe", "code.exe --install-extension ms-python.python"),
+        ]
+
+        for tool_name, cmd_line in developer_tools:
+            node = tree.add_process(pid=1234, ppid=100, name=tool_name, auto_fill_parents=False)
+            node.command_line = cmd_line
+
+            result = await detection_engine._check_lotl_tool_abuse(node, datetime.now())
+            assert result['detected'] is False, f"{tool_name} should not be flagged as LOTL abuse"
+
+    @pytest.mark.asyncio
     async def test_check_tor_connection_activity(self, detection_engine):
         """Test Tor connection detection"""
         tree = detection_engine.process_tree
@@ -890,6 +922,71 @@ class TestModuleSuspicionAnalysis:
 
         assert result['is_suspicious'] is True
         assert 'invalid signature' in result['reasons']
+
+    def test_should_skip_alert_due_to_parent(self, detection_engine):
+        """Test that child process alerts are skipped when parent has higher/equal threat alert"""
+        tree = detection_engine.process_tree
+
+        # Create parent process with Critical alert
+        parent = tree.add_process(pid=1000, ppid=None, name="parent.exe", auto_fill_parents=False)
+        parent.threat_level = "Critical"
+        parent.alert_generated = True
+        parent.alert_threat_level = "Critical"
+
+        # Create child process with High threat level
+        child = tree.add_process(pid=2000, ppid=1000, name="child.exe", auto_fill_parents=False)
+        child.threat_level = "High"
+
+        # Child alert should be skipped because parent has Critical alert
+        should_skip = detection_engine._should_skip_alert_due_to_parent(child)
+        assert should_skip is True
+
+        # Create another child with Critical level - should also be skipped (equal level)
+        child2 = tree.add_process(pid=3000, ppid=1000, name="child2.exe", auto_fill_parents=False)
+        child2.threat_level = "Critical"
+        should_skip2 = detection_engine._should_skip_alert_due_to_parent(child2)
+        assert should_skip2 is True
+
+        # Create grandchild with Medium - should be skipped due to grandparent
+        grandchild = tree.add_process(pid=4000, ppid=2000, name="grandchild.exe", auto_fill_parents=False)
+        grandchild.threat_level = "Medium"
+        should_skip3 = detection_engine._should_skip_alert_due_to_parent(grandchild)
+        assert should_skip3 is True
+
+    def test_should_not_skip_alert_for_higher_threat_child(self, detection_engine):
+        """Test that child process with HIGHER threat level than parent still generates alert"""
+        tree = detection_engine.process_tree
+
+        # Create parent process with Medium alert
+        parent = tree.add_process(pid=1000, ppid=None, name="parent.exe", auto_fill_parents=False)
+        parent.threat_level = "Medium"
+        parent.alert_generated = True
+        parent.alert_threat_level = "Medium"
+
+        # Create child process with Critical threat level (higher than parent)
+        child = tree.add_process(pid=2000, ppid=1000, name="child.exe", auto_fill_parents=False)
+        child.threat_level = "Critical"
+
+        # Child alert should NOT be skipped because it has higher threat level
+        should_skip = detection_engine._should_skip_alert_due_to_parent(child)
+        assert should_skip is False
+
+    def test_should_not_skip_alert_when_no_parent_alert(self, detection_engine):
+        """Test that alert is not skipped when parent has no alert"""
+        tree = detection_engine.process_tree
+
+        # Create parent process without alert
+        parent = tree.add_process(pid=1000, ppid=None, name="parent.exe", auto_fill_parents=False)
+        parent.threat_level = "Low"
+        parent.alert_generated = False
+
+        # Create child process with High threat level
+        child = tree.add_process(pid=2000, ppid=1000, name="child.exe", auto_fill_parents=False)
+        child.threat_level = "High"
+
+        # Child alert should NOT be skipped
+        should_skip = detection_engine._should_skip_alert_due_to_parent(child)
+        assert should_skip is False
 
 
 class TestHelperMethods:

@@ -266,6 +266,23 @@ class DetectionPatterns:
     })
 
     # ========================================================================
+    # LEGITIMATE DEVELOPER TOOLS (Excluded from LOTL detection)
+    # These tools are commonly used by developers and should not trigger alerts
+    # ========================================================================
+    legitimate_developer_tools: Set[str] = field(default_factory=lambda: {
+        'git.exe', 'svn.exe', 'hg.exe',  # Version control systems
+        'node.exe', 'npm.exe', 'yarn.exe',  # Node.js tools
+        'python.exe', 'pythonw.exe', 'pip.exe',  # Python tools
+        'ruby.exe', 'gem.exe', 'bundle.exe',  # Ruby tools
+        'java.exe', 'javac.exe', 'mvn.exe', 'gradle.exe',  # Java tools
+        'dotnet.exe', 'msbuild.exe', 'nuget.exe',  # .NET tools
+        'make.exe', 'cmake.exe', 'ninja.exe',  # Build tools
+        'gcc.exe', 'g++.exe', 'clang.exe',  # Compilers
+        'docker.exe', 'kubectl.exe',  # Container tools
+        'code.exe', 'devenv.exe',  # IDEs
+    })
+
+    # ========================================================================
     # STANDARD SYSTEM DIRECTORIES
     # ========================================================================
     standard_system_dirs: List[str] = field(default_factory=lambda: [

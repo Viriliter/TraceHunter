@@ -203,7 +203,7 @@ class ConfigurationManager:
 
     def set_value(self, key_path: str, value: Any, save: bool = True) -> bool:
         """
-        Set configuration value using dot notation.
+        Set the configuration value using dot notation.
 
         Args:
             key_path: Dot-separated path to the setting
@@ -221,10 +221,18 @@ class ConfigurationManager:
             for key in keys[:-1]:
                 if key not in config:
                     config[key] = {}
+                elif config[key] is None or not isinstance(config[key], dict):
+                    # If intermediate key is None or not a dict, recreate it
+                    config[key] = {}
                 config = config[key]
 
-            # Set the value
-            config[keys[-1]] = value
+            # Set or delete the value
+            if value is None:
+                # Remove the key if setting to None
+                if keys[-1] in config:
+                    del config[keys[-1]]
+            else:
+                config[keys[-1]] = value
 
             from backend.utils.logging import LogManager
             LogManager.get().debug(

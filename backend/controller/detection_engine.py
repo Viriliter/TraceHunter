@@ -110,6 +110,10 @@ class ProcessNode:
     threat_level: str = "Low"
     matched_rules: List[RuleMatch] = field(default_factory=list)
 
+    # Alert tracking
+    alert_generated: bool = False  # Track if an alert was generated for this process
+    alert_threat_level: Optional[str] = None  # Store the threat level when alert was generated
+
     # Child behavior tracking for parent process detection
     # Tracks what suspicious behaviors children exhibited
     # Format: {behavior_category: {child_pid: count}}
@@ -2129,6 +2133,10 @@ class DetectionEngine(BaseTask, ABC):
 
         process_name_lower = process_node.name.lower()
 
+        # Check if it's a legitimate developer tool - exclude from LOTL detection
+        if process_name_lower in self.patterns.legitimate_developer_tools:
+            return {'detected': False, 'details': {}}
+
         # Check if a process is a LOTL tool
         if process_name_lower not in lotl_tools:
             return {'detected': False, 'details': {}}
@@ -2685,8 +2693,53 @@ class DetectionEngine(BaseTask, ABC):
         except ValueError:
             return False
 
+    def _should_skip_alert_due_to_parent(self, process_node: ProcessNode) -> bool:
+        """
+        Check if any ancestor process already has an alert with higher or equal threat level.
+        Returns True if the alert should be skipped.
+        """
+        threat_levels = ["Low", "Medium", "High", "Critical"]
+
+        try:
+            current_threat_index = threat_levels.index(process_node.threat_level)
+        except ValueError:
+            current_threat_index = 0
+
+        # Get all ancestor processes
+        ancestors = self.process_tree.get_ancestors(process_node.pid)
+
+        for ancestor in ancestors:
+            # Check if ancestor has an alert generated
+            if ancestor.alert_generated and ancestor.alert_threat_level:
+                try:
+                    ancestor_threat_index = threat_levels.index(ancestor.alert_threat_level)
+
+                    # Skip if ancestor has higher or equal threat level
+                    if ancestor_threat_index >= current_threat_index:
+                        LogManager.get().info(
+                            f"Parent process {ancestor.name} (PID: {ancestor.pid}) already has "
+                            f"{ancestor.alert_threat_level} alert. Skipping {process_node.threat_level} alert "
+                            f"for child {process_node.name} (PID: {process_node.pid})",
+                            source=self.task_name
+                        )
+                        return True
+                except ValueError:
+                    continue
+
+        return False
+
     async def _generate_alert(self, process_node: ProcessNode, escalated: bool = False) -> None:
         """Generate and publish alert event for a suspicious process"""
+
+        # Check if any ancestor process already has an alert with a higher or equal threat level
+        if self._should_skip_alert_due_to_parent(process_node):
+            LogManager.get().debug(
+                f"Skipping alert for {process_node.name} (PID: {process_node.pid}) - "
+                f"parent process already has alert with higher/equal threat level",
+                source=self.task_name
+            )
+            return
+
         # Build alert details
         alert_details = {
             "process_id": process_node.pid,
@@ -2801,6 +2854,10 @@ class DetectionEngine(BaseTask, ABC):
 
         # Publish alert to ALERT channel
         await self._broker.publish(Channel.ALERT, alert_event)
+
+        # Mark that alert was generated for this process
+        process_node.alert_generated = True
+        process_node.alert_threat_level = process_node.threat_level
 
         LogManager.get().warning(
             f"Alert generated for {process_node.name} (PID: {process_node.pid}) - "

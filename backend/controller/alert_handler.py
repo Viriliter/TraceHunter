@@ -208,7 +208,7 @@ class AlertHandler(BaseTask):
 
         # Add rule weight if known
         if alert.rule_id:
-            rule_weight = self.RULE_WEIGHTS.get(alert.rule_id, self.RULE_WEIGHTS["default"])
+            rule_weight = self.RULE_WEIGHTS.get(alert.rule_id, self.RULE_WEIGHTS.get(DetectionRuleEnum.DEFAULT.rule_name, 10))
             total_score += rule_weight
 
         # Add confidence-based score

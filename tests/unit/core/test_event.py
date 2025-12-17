@@ -297,24 +297,22 @@ class TestCreateAlertEvent:
 
     def test_create_alert_event_basic(self):
         """Test basic alert event creation"""
-        try:
-            event = create_alert_event(
-                provider="DetectionEngine",
-                rule_name="RAPID_FILE_ENCRYPTION",
-                confidence="High",
-                process_id=9999,
-                process_name="malware.exe",
-                details={"files_encrypted": 50}
-            )
+        event = create_alert_event(
+            alert_id="ALERT-001",
+            severity="High",
+            description="Rapid file encryption detected",
+            involved_process_name="malware.exe",
+            involved_process_id=9999,
+            involved_process_path="C:\\temp\\malware.exe",
+            score=150
+        )
 
-            assert event.get_type() == EventType.ALERT
-            assert event.get_provider() == "DetectionEngine"
-        except TypeError:
-            # Function signature may differ, skip test
-            pytest.skip("create_alert_event function signature differs")
+        assert event.get_type() == EventType.ALERT
+        assert event.get_provider() == "AlertHandler"
 
         payload = event.get_payload()
-        assert payload["rule_name"] == "RAPID_FILE_ENCRYPTION"
-        assert payload["confidence"] == "High"
-        assert payload["process_id"] == 9999
+        assert payload["alert_id"] == "ALERT-001"
+        assert payload["severity"] == "High"
+        assert payload["involved_process_id"] == 9999
+        assert payload["involved_process_name"] == "malware.exe"
 
