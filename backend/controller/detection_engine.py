@@ -2622,6 +2622,14 @@ class DetectionEngine(BaseTask, ABC):
 
         rule = self._rules[rule_key]
 
+        # Check if this rule has already been matched for this process
+        for existing_match in process_node.matched_rules:
+            if existing_match.rule.rule_id == rule.rule_id:
+                # Rule already matched, just update the details and timestamp
+                existing_match.details = details
+                existing_match.timestamp = datetime.now()
+                return
+
         # Create rule match
         match = RuleMatch(
             rule=rule,

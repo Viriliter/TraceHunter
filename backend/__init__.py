@@ -208,7 +208,7 @@ def shutdown(signum=None, frame=None):
     except Exception as e:
         LogManager.get().error(f"Error closing message broker: {type(e).__name__}: {str(e)}", source="SYSTEM")
 
-    # Print performance report before exiting
+    # Print the performance report before exiting
     if performance_tracker.PERFORMANCE_TRACKING_ENABLED:
         try:
             LogManager.get().info("Generating performance metrics report...", source="SYSTEM")

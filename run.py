@@ -14,7 +14,7 @@ from backend import create_app, LogManager
 from backend.core.configuration_manager import ConfigurationManager
 
 # Uncomment to enable performance tracking
-performance_tracker.PERFORMANCE_TRACKING_ENABLED = True
+#performance_tracker.PERFORMANCE_TRACKING_ENABLED = True
 
 # Get connection parameters from configuration (with environment variable fallback)
 config = ConfigurationManager()
