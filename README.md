@@ -223,6 +223,8 @@ two main scripts in this directory:
     - **Restore**: Restores the encrypted files back to their original state.
 - `create_test_directory.bat`: Creates a dummy test directory in a way that mimics usual user directory structures.
 
+For detailed usage instructions, refer to the [tools/simulation/README.md](tools/simulation/README.md) file.
+
 ### Test Tools:
 Test scripts are available in the `tools/testing/` directory to facilitate running and managing tests. There are three 
 main scripts in this directory:
@@ -266,6 +268,16 @@ laws and regulations.
 ## Support
 
 For issues, questions, or contributions, please open an issue on GitHub.
+
+## Future Work
+Planned enhancements include:
+* Implementation of automated response actions
+* Testing registry and network monitors
+* Fine-tuning of detection rules and thresholds
+* Effective usage of system indexing for improved monitoring
+* Machine-learning-based anomaly detection
+* Enhanced test coverage and CI/CD integration
+* Testing the application with real-world ransomware samples in a controlled environment.
 
 ## Screenshots
 

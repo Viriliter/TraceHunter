@@ -2,9 +2,12 @@
 
 ## Overview
 
-This directory contains tools for simulating ransomware behavior to test the RansomwareDetector system.
+This directory contains tools for simulating ransomware behavior to test the ransomware detector system.
 
 ⚠️ **WARNING**: These scripts are for TESTING PURPOSES ONLY! No real data is transmitted.
+
+⚠️ **WARNING**: Using these tools may corrupt your system or user files if misconfigured. Using these tools is at your 
+own risk.
 
 ## Quick Start
 
@@ -74,45 +77,15 @@ PRIVATE_KEY=MySecretPassword123!PleaseChange
 
 ## Files
 
-- **simulate_ransomware.bat** - Main simulation script (v1.3)
-- **c2_server.py** - Python C2 server to receive exfiltrated data (run first!)
+- **create_test_directory.bat** - Creates test files in actual user folders (Documents, Pictures, Music, etc.)
+- **simulate_ransomware.bat** - Main simulation script
+
+These are auxiliary files used by the main scripts:
+- **create_files_parallel.ps1** - PowerShell file generator
+- **c2_server.py** - Python C2 server to receive exfiltrated data
 - **exfiltrate.ps1** - PowerShell script for network exfiltration
 - **verify_setup.bat** - Verification script (checks all components)
 - **test_exfiltration.bat** - Quick test script
-- **create_test_directory.bat** - Creates test files in actual user folders (Documents, Pictures, Music, etc.)
-- **create_files_parallel.ps1** - PowerShell file generator
-
-## Expected Detections
-
-Your RansomwareDetector should generate **11-15 alerts**:
-
-### Phase 1 (Network): 6-8 alerts
-- DNS query to suspicious IP
-- SSH tunnel creation
-- Port 9050 SOCKS5 proxy
-- Data exfiltration pattern
-- C2 server communication
-- Bitcoin payment address
-
-### Phase 2 (Files): 5-7 alerts
-- Rapid file encryption
-- Mass extension changes (.WCRY)
-- High disk I/O
-- Multiple file deletions
-
-## Safety Guarantees
-
-✅ **100% Safe** - No real network connections are made  
-✅ **Reversible** - All encrypted files can be decrypted  
-✅ **Logged** - All activities recorded in `exfiltration_simulation.log`  
-✅ **Isolated** - Only operates on `test_files` directory  
-
-### What It Does NOT Do
-- ❌ Make real network connections
-- ❌ Send data outside your computer
-- ❌ Create actual SSH tunnels
-- ❌ Modify system files
-- ❌ Install persistence
 
 ## Testing Procedure
 
@@ -148,11 +121,10 @@ Check `exfiltration_simulation.log` for activity logs:
 [12/14/2025 14:30:20] C2 server confirmed key reception
 ```
 
-## Version
+## Future Improvements
 
-- **Version**: 1.3
-- **Date**: 2025-12-14
-- **Status**: Production Ready
+- For now, simulated network activity is for concept representation only. Future versions may include more realistic 
+network traffic patterns.
 
 ## Legal Disclaimer
 
