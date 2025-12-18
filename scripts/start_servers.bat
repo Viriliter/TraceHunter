@@ -30,20 +30,26 @@ if %ERRORLEVEL% NEQ 0 (
 )
 echo.
 
-REM Get the directory where the project is located
-set "PROJECT_DIR=%~dp0"
-set "PROJECT_DIR=%PROJECT_DIR:~0,-1%"
-for %%i in ("%PROJECT_DIR%\..") do set "PROJECT_DIR=%%~fi"
+REM Get the directory where the project is located (scripts folder)
+set "SCRIPTS_DIR=%~dp0"
+REM Remove trailing backslash
+set "SCRIPTS_D
+IR=%SCRIPTS_DIR:~0,-1%"
+REM Get parent directory (project root)
+for %%i in ("%SCRIPTS_DIR%\..") do set "PROJECT_DIR=%%~fi"
+
+echo Project directory: %PROJECT_DIR%
+echo.
 
 REM Check if virtual environment exists
-if exist "%PROJECT_DIR%\.venv\Scripts\activate.bat" (
-    echo Found virtual environment (.venv)
+echo Checking for virtual environment...
+if exist "%PROJECT_DIR%\.venv\Scripts\python.exe" (
+    echo [OK] Found virtual environment at: %PROJECT_DIR%\.venv
     set "PYTHON_CMD=%PROJECT_DIR%\.venv\Scripts\python.exe"
-    set "VENV_ACTIVATE=%PROJECT_DIR%\.venv\Scripts\activate.bat"
 ) else (
-    echo Warning: Virtual environment not found, using system Python
+    echo [WARN] Virtual environment not found at: %PROJECT_DIR%\.venv
+    echo [INFO] Using system Python instead
     set "PYTHON_CMD=python"
-    set "VENV_ACTIVATE="
 )
 
 REM Set defaults if not found
@@ -58,12 +64,8 @@ echo Expected: http://127.0.0.1:%BACKEND_PORT%
 echo Python: %PYTHON_CMD%
 echo.
 
-REM Initiate backend server (Python will read .env automatically)
-if defined VENV_ACTIVATE (
-    start "Flask Backend" cmd /k "cd /d "%PROJECT_DIR%" && call "%VENV_ACTIVATE%" && python "%PROJECT_DIR%\run.py""
-) else (
-    start "Flask Backend" cmd /k "cd /d "%PROJECT_DIR%" && "%PYTHON_CMD%" "%PROJECT_DIR%\run.py""
-)
+REM Initiate backend server using venv's python executable (no need to activate)
+start "Flask Backend" cmd /k "cd /d "%PROJECT_DIR%" && "%PYTHON_CMD%" "%PROJECT_DIR%\run.py""
 
 REM Wait a few seconds to ensure the backend starts before the frontend
 timeout /t 3 /nobreak >nul

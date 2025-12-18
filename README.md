@@ -24,6 +24,8 @@ of ransomware attacks.
 ## Dependencies
 
 ### Backend (Python)
+The following Python packages lists some of the main dependencies used in the backend, but please refer to 
+`requirements.txt` for the complete list.:
 * Flask - Web framework
 * Flask-SocketIO - WebSocket support
 * Redis - Message broker
@@ -52,7 +54,7 @@ git clone https://github.com/Viriliter/RansomwareDetector.git
 cd RansomwareDetector
 ```
 
-### 2. Set Up Python Environment
+### 2. Set Up Project dependencies
 
 #### Option A: Automated Installation (Recommended)
 ```cmd
@@ -61,7 +63,8 @@ scripts\install_all.bat
 This will:
 - Install Python dependencies
 - Install Node.js dependencies for frontend
-- Set up Redis (instructions provided)
+- Install Redis server
+- Install sysmon (requires administrator privileges)
 
 #### Option B: Manual Installation
 
@@ -124,9 +127,14 @@ tasks:
     priority: high
 ```
 
-## Running the Application
+Note: To enable specific monitors, set `enabled: true` under the respective monitor section. By default, all monitors 
+are disabled.
 
-### Option 1: Start All Servers (Recommended)
+## Running the Application
+The application consists of a backend server (Flask) and a frontend server (Angular). Both need to be running for full 
+functionality.
+
+### Start All Servers (Recommended)
 ```cmd
 scripts\start_servers.bat
 ```
@@ -135,76 +143,93 @@ This will:
 - Start the backend server (Flask)
 - Start the frontend server (Angular)
 
-### Option 2: Start Backend Only
-```cmd
-python run.py
-```
+### Start Backend Only
+The application requires administrator privileges to access ETW providers. Without these privileges, some monitoring 
+features will be limited. It is recommended to run the application in virtual environments.
 
-**With Administrator Privileges (Required for ETW):**
+To start the backend server with administrator privileges, open a command prompt as Administrator and run:
 ```cmd
 .venv\Scripts\activate
 python run.py
 ```
 
-Or right-click Command Prompt → "Run as Administrator":
-```cmd
-python run.py
-```
-
-### Option 3: Start Frontend Only
+### Start Frontend Only
 ```cmd
 cd frontend
 npm start
 ```
 
 ### Accessing the Application
+In any web browser, navigate to `http://localhost:4200` to access the Trace Hunter dashboard.
+
+Note: Default URLs and Ports for backend and frontend servers are listed  and can be customized in `config.yaml`:
 
 1. **Backend API**: http://localhost:4100
 2. **Frontend Dashboard**: http://localhost:4200
-3. **Alternative**: https://127.0.0.1:5000 (if using default SSL)
+3. **Redis Server**: localhost:6379
 
-**Note**: If using HTTPS with self-signed certificate:
-- Click **Advanced** in your browser
-- Click **Proceed to 127.0.0.1 (unsafe)**
-
-## Testing
-
-The project includes comprehensive unit and integration tests with coverage reporting.
-
-### Run All Tests
-```cmd
-tools\testing\run_tests.bat
+## Project Structure
 ```
-This will:
-- Execute all unit and integration tests
-- Generate coverage reports (HTML, XML, Terminal)
-- Create JUnit XML reports for CI/CD
-- Open coverage report in browser
-
-### Run Specific Test Suites
-
-**Unit Tests Only:**
-```cmd
-pytest tests/unit
-```
-
-**Integration Tests Only:**
-```cmd
-pytest tests/integration
-```
-
-**Run Tests by Category:**
-```cmd
-pytest -m core          # Core functionality tests
-pytest -m monitor       # Monitor module tests
-pytest -m controller    # Controller tests
-pytest -m smoke         # Quick smoke tests
+RansomwareDetector/
+├── backend/          # Python backend
+│   ├── controller/   # Business logic controllers
+│   ├── core/         # Core system components
+│   ├── executor/     # Automated response actions
+│   ├── monitors/     # System monitors (ETW, filesystem, etc.)
+│   ├── routes/       # API route handlers
+│   └── utils/        # Utilities and helpers
+├── docs/             # Documentation
+├── frontend/         # Angular frontend
+│   └── src/          # Frontend source code
+│       └── app/          # Frontend source code
+│       └── assets/       # Frontend assets
+│       └── environments/ # Frontend environment configs
+├── examples/         # Example python scripts
+├── externals/        # External dependencies (e.g. sysmon)
+├── scripts/          # Installation and startup scripts
+├── tests/            # Test suite
+├── tools/            # Test and simulation tool scripts 
+├── logs/             # Application logs
+├── quarantine/       # Quarantined files
+├── reports/          # Test and coverage reports
+└── config.yaml       # Main configuration file
+└── README.md         # This file
+└── LICENSE           # License information
+└── run.py            # Backend application entry point
+└── setup.py          # Setup script for packaging
+└── system_index.json # Index of system files for monitoring
 ```
 
-**Run Tests in Parallel (Faster):**
-```cmd
-pytest -n auto
-```
+## Configuration Files
+
+- **config.yaml**: Main application configuration
+- **pytest.ini**: Test framework configuration
+- **frontend/proxy.conf.json**: Frontend proxy settings
+
+## Documentation
+
+- [docs/OVERVIEW.md](docs/OVERVIEW.md) - Describes system overview
+
+## Development
+
+### Simulation Tools:
+
+Simulation scripts are available in the `tools/simulations/` directory to generate test ransomware behaviors. There are 
+two main scripts in this directory:
+- `simulate_ransomware.bat`: Simulates ransomware-like file operations.
+  - This script has two modes:
+    - **Start Simulation**: Starts a simulation of ransomware activity by creating, modifying, and encrypting files in a
+    specified directory.
+    - **Restore**: Restores the encrypted files back to their original state.
+- `create_test_directory.bat`: Creates a dummy test directory in a way that mimics usual user directory structures.
+
+### Test Tools:
+Test scripts are available in the `tools/testing/` directory to facilitate running and managing tests. There are three 
+main scripts in this directory:
+- `generate_coverage_report.bat`: Generates coverage reports after tests have been run.
+- `run_tests.bat`: Runs all unit and integration tests with coverage reporting.
+- `run_integration_tests.bat`: Runs only the integration tests.
+- `run_unit_tests.bat`: Runs only the unit tests.
 
 ### Test Coverage
 
@@ -216,94 +241,13 @@ View coverage reports:
 ### Test Structure
 ```
 tests/
-├── unit/              # Unit tests
-│   ├── core/         # Core module tests
+├── unit/             # Unit tests
 │   ├── controller/   # Controller tests
+│   ├── core/         # Core module tests
+│   ├── executor/     # Executor module tests
 │   ├── monitors/     # Monitor tests
 │   └── utils/        # Utility tests
-└── integration/       # Integration tests
-```
-
-For detailed testing information, see [TESTING_GUIDE.md](TESTING_GUIDE.md)
-
-## Project Structure
-
-```
-RansomwareDetector/
-├── backend/           # Python backend
-│   ├── controller/   # Business logic controllers
-│   ├── core/         # Core system components
-│   ├── executor/     # Automated response actions
-│   ├── monitors/     # System monitors (ETW, filesystem, etc.)
-│   └── utils/        # Utilities and helpers
-├── frontend/         # Angular frontend
-│   └── src/         # Frontend source code
-├── configs/          # Configuration files
-├── scripts/          # Installation and startup scripts
-├── tests/           # Test suite
-├── logs/            # Application logs
-├── quarantine/      # Quarantined files
-├── reports/         # Test and coverage reports
-└── config.yaml      # Main configuration file
-```
-
-## Configuration Files
-
-- **config.yaml**: Main application configuration
-- **pytest.ini**: Test framework configuration
-- **frontend/proxy.conf.json**: Frontend proxy settings
-
-## Documentation
-
-- [docs/OVERVIEW.md](docs/OVERVIEW.md) - System overview
-
-## Troubleshooting
-
-### Redis Connection Issues
-```cmd
-# Check if Redis is running
-netstat -an | findstr ":6379"
-
-# If not running, start Redis
-docker run -d -p 6379:6379 redis
-```
-
-### Permission Errors
-- Run Command Prompt as Administrator for ETW access
-- Ensure Python has necessary permissions
-
-### Port Conflicts
-- Check if ports 4100, 4200, or 6379 are in use
-- Modify ports in `config.yaml` if needed
-
-### Import Errors
-```cmd
-# Reinstall dependencies
-pip install -r requirements.txt --force-reinstall
-```
-
-## Development
-
-### Running in Development Mode
-
-**Backend with auto-reload:**
-```cmd
-set FLASK_ENV=development
-python run.py
-```
-
-**Frontend with auto-reload:**
-```cmd
-cd frontend
-npm run watch
-```
-
-### Running Tests During Development
-```cmd
-pytest --lf           # Run last failed tests
-pytest --ff           # Run failures first
-pytest -k test_name   # Run specific test
-pytest -v -s          # Verbose with print statements
+└── integration/      # Integration tests
 ```
 
 ## Contributing
@@ -316,10 +260,26 @@ See [LICENSE](LICENSE) file for details.
 
 ## Security
 
-This tool is designed for security research and system monitoring. Use responsibly and in accordance with applicable laws and regulations.
+This tool is designed for security research and system monitoring. Use responsibly and in accordance with applicable 
+laws and regulations.
 
 ## Support
 
 For issues, questions, or contributions, please open an issue on GitHub.
 
 ## Screenshots
+
+![Dashboard Screenshot](docs/images/screenshot-1.png)
+*Figure 1: Trace Hunter Dashboard displaying real-time monitoring and alerts.*
+
+![Alert Screenshot](docs/images/screenshot-2.png)
+*Figure 2: Alert notification for detected ransomware activity.*
+
+![Configuration Screenshot](docs/images/screenshot-3.png)
+*Figure 3: Monitoring configuration interface.*
+
+![Test Coverage Screenshot](docs/images/screenshot-4.png)
+*Figure 4: Detailed process tree activity view.*
+
+![Test Coverage Screenshot](docs/images/screenshot-5.png)
+*Figure 4: Settings panel for customizing detection rules and thresholds.*

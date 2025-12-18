@@ -37,13 +37,10 @@ venv.bak/
 .DS_Store
 
 # Testing
-.pytest_cache/
 .coverage
 .coverage.*
-htmlcov/
 .tox/
 .nox/
-coverage.xml
 *.cover
 .hypothesis/
 
