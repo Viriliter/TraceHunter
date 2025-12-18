@@ -196,9 +196,10 @@ class MessageBroker:
                         break
 
                     try:
-                        # Get message with timeout so we can check stop_check periodically
-                        # Increased timeout to reduce CPU usage when idle (from 0.5 to 2.0 seconds)
-                        message = await asyncio.wait_for(pubsub.get_message(ignore_subscribe_messages=True), timeout=2.0)
+                        # Block efficiently for a message with a built-in timeout to avoid busy-waiting.
+                        # Using PubSub.get_message(timeout=...) performs an interruptible, low-CPU wait.
+                        # We keep a finite timeout so we can periodically check stop_check.
+                        message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=2.0)
 
                         if message is None:
                             # No message received, continue to next iteration (will check stop_check)
@@ -255,6 +256,10 @@ class MessageBroker:
                     except asyncio.TimeoutError:
                         # Timeout reached, loop will check stop_check again
                         continue
+                    except asyncio.CancelledError:
+                        # Allow fast, graceful shutdown of the subscription loop
+                        LogManager.get().debug(f"Subscription to {channel} cancelled", source="MessageBroker")
+                        break
                     except (RedisConnectionError, ConnectionRefusedError) as e:
                         # Connection lost, break to retry
                         LogManager.get().warning(

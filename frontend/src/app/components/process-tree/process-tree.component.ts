@@ -11,6 +11,7 @@ interface ProcessNode {
   path: string | null;
   creation_time: string;
   is_active: boolean;
+  dismissed?: boolean; // flagged by backend when PID or path is dismissed
   children: number[];
   statistics: {
     files_created: number;
@@ -63,6 +64,7 @@ interface TreeNode {
   level: number;
   isLast: boolean;
   prefix: string;
+  expanded: boolean;
 }
 
 @Component({
@@ -295,7 +297,8 @@ export class ProcessTreeComponent implements OnInit, OnDestroy {
       process,
       level,
       isLast,
-      prefix: parentPrefix
+      prefix: parentPrefix,
+      expanded: false
     });
 
     // Get and sort children
@@ -392,5 +395,17 @@ export class ProcessTreeComponent implements OnInit, OnDestroy {
 
   formatDate(dateStr: string): string {
     return new Date(dateStr).toLocaleString();
+  }
+
+  formatBytes(bytes: number): string {
+    if (bytes === 0) return '0 Bytes';
+    const k = 1024;
+    const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB'];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+  }
+
+  toggleNodeExpansion(node: TreeNode): void {
+    node.expanded = !node.expanded;
   }
 }

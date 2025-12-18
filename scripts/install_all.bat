@@ -169,21 +169,39 @@ if errorlevel 1 (
 ) else (
     if not exist .venv (
         echo [INFO] Creating virtual environment (.venv)...
-        python -m venv .venv || echo [ERROR] venv creation failed.
+        python -m venv .venv
+        if errorlevel 1 (
+            echo [ERROR] venv creation failed. Backend setup aborted.
+            goto :skip_backend
+        )
+        echo [INFO] Virtual environment created successfully.
     ) else (
-        echo [INFO] .venv already exists.
+        echo [INFO] Virtual environment (.venv) already exists.
     )
+
     if exist .venv\Scripts\python.exe (
-        echo [INFO] Upgrading pip & installing backend requirements...
-        call .venv\Scripts\python.exe -m pip install --upgrade pip
+        echo [INFO] Using Python from virtual environment: .venv\Scripts\python.exe
+        echo [INFO] Upgrading pip in virtual environment...
+        .venv\Scripts\python.exe -m pip install --upgrade pip
+        if errorlevel 1 (
+            echo [WARN] pip upgrade failed, continuing anyway...
+        )
+
         if exist requirements.txt (
-            call .venv\Scripts\pip.exe install -r requirements.txt || echo [ERROR] pip install requirements failed.
+            echo [INFO] Installing backend requirements into virtual environment...
+            .venv\Scripts\pip.exe install -r requirements.txt
+            if errorlevel 1 (
+                echo [ERROR] Failed to install requirements.txt into venv.
+            ) else (
+                echo [INFO] Backend requirements installed successfully into venv.
+            )
         ) else (
-            echo [WARN] requirements.txt not found.
+            echo [WARN] requirements.txt not found. Skipping backend dependency installation.
         )
     ) else (
-        echo [WARN] Virtual environment Python executable not found.
+        echo [ERROR] Virtual environment Python executable not found at .venv\Scripts\python.exe
     )
+    :skip_backend
 )
 
 REM ---------------- Node / NPM ----------------
@@ -294,7 +312,7 @@ if exist frontend\package.json (
     echo [INFO] frontend\package.json not found. Skipping frontend setup.
 )
 
-REM ---------------- Optional: Redis ----------------
+REM ---------------- Redis ----------------
 where redis-server >NUL 2>&1
 if errorlevel 1 (
     echo [INFO] Redis server not found.

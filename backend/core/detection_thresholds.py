@@ -185,10 +185,12 @@ class DetectionThresholds:
 
     # ========================================================================
     # THREAT LEVEL THRESHOLDS FOR SCORING
+    # These thresholds determine when alerts are generated
+    # Lowered for faster ransomware detection with child process propagation
     # ========================================================================
-    threat_critical_threshold: float = 100.0  # Critical threat level
-    threat_high_threshold: float = 70.0  # High threat level
-    threat_medium_threshold: float = 50.0  # Medium threat level
+    threat_critical_threshold: float = 100.0   # Critical threat level (immediate action required)
+    threat_high_threshold: float = 70.0       # High threat level (likely ransomware)
+    threat_medium_threshold: float = 50.0     # Medium threat level (suspicious activity)
 
 
 @dataclass
@@ -259,7 +261,25 @@ class DetectionPatterns:
         'bcdedit.exe', 'certutil.exe', 'bitsadmin.exe',
         'regsvr32.exe', 'mshta.exe', 'rundll32.exe',
         'wscript.exe', 'cscript.exe', 'regasm.exe',
-        'vssadmin.exe', 'wbadmin.exe', 'net.exe', 'net1.exe'
+        'vssadmin.exe', 'wbadmin.exe', 'net.exe', 'net1.exe',
+        'schtasks.exe', 'reg.exe'
+    })
+
+    # ========================================================================
+    # LEGITIMATE DEVELOPER TOOLS (Excluded from LOTL detection)
+    # These tools are commonly used by developers and should not trigger alerts
+    # ========================================================================
+    legitimate_developer_tools: Set[str] = field(default_factory=lambda: {
+        'git.exe', 'svn.exe', 'hg.exe',  # Version control systems
+        'node.exe', 'npm.exe', 'yarn.exe',  # Node.js tools
+        'python.exe', 'pythonw.exe', 'pip.exe',  # Python tools
+        'ruby.exe', 'gem.exe', 'bundle.exe',  # Ruby tools
+        'java.exe', 'javac.exe', 'mvn.exe', 'gradle.exe',  # Java tools
+        'dotnet.exe', 'msbuild.exe', 'nuget.exe',  # .NET tools
+        'make.exe', 'cmake.exe', 'ninja.exe',  # Build tools
+        'gcc.exe', 'g++.exe', 'clang.exe',  # Compilers
+        'docker.exe', 'kubectl.exe',  # Container tools
+        'code.exe', 'devenv.exe',  # IDEs
     })
 
     # ========================================================================
@@ -272,12 +292,20 @@ class DetectionPatterns:
     ])
 
     # ========================================================================
-    # SUSPICIOUS FILE EXTENSIONS
+    # SUSPICIOUS FILE EXTENSIONS (all lowercase for case-insensitive matching)
+    # The detection engine converts file extensions to lowercase before checking
     # ========================================================================
     suspicious_new_extensions: Set[str] = field(default_factory=lambda: {
+        # Common ransomware extensions
         '.encrypted', '.locked', '.crypto', '.crypted', '.crypt',
         '.enc', '.locky', '.cerber', '.zepto', '.osiris',
+        # WannaCry variants
         '.wannacry', '.wcry', '.wncry', '.wncryt',
+        # Other known ransomware extensions
+        '.ryuk', '.dharma', '.phobos', '.maze', '.revil',
+        '.conti', '.lockbit', '.blackcat', '.hive',
+        # Generic suspicious extensions
+        '.aes', '.aes256', '.rsa', '.key', '.pay', '.ransom',
     })
 
     # ========================================================================
@@ -298,6 +326,327 @@ class DetectionPatterns:
         'wmic shadowcopy delete',
         'Delete Shadows All',
         'ShadowCopy Delete',
+    ])
+
+    # ========================================================================
+    # CRYPTO LIBRARIES - Windows Native
+    # Standard Windows crypto APIs (not third-party libraries)
+    # ========================================================================
+    windows_crypto_libraries: Set[str] = field(default_factory=lambda: {
+        'bcrypt.dll',       # Windows CNG (Cryptography Next Generation)
+        'advapi32.dll',     # Advanced Windows API (includes CryptoAPI)
+        'crypt32.dll',      # Windows Crypto API
+        'cryptbase.dll',    # Crypto base support
+        'cryptsp.dll',      # Crypto service provider
+        'ncrypt.dll',       # Windows CNG key storage
+        'ncryptprov.dll'    # CNG provider
+    })
+
+    # ========================================================================
+    # CRYPTO LIBRARIES - .NET Framework
+    # Used by PowerShell and .NET applications
+    # ========================================================================
+    dotnet_crypto_libraries: Set[str] = field(default_factory=lambda: {
+        'system.security.cryptography.algorithms.dll',
+        'system.security.cryptography.primitives.dll',
+        'system.security.cryptography.cng.dll',
+        'system.security.cryptography.csp.dll',
+        'system.security.cryptography.encoding.dll',
+        'system.security.cryptography.x509certificates.dll',
+        'system.security.cryptography.dll',
+        'system.security.cryptography.ni.dll',  # Native Image (NGEN compiled)
+        'clrjit.dll',  # JIT compiler (often loads with crypto)
+    })
+
+    # ========================================================================
+    # WHITELISTED .NET FRAMEWORK DLLS
+    # Legitimate system DLLs that should NOT trigger alerts
+    # ========================================================================
+    whitelisted_dotnet_dlls: Set[str] = field(default_factory=lambda: {
+        # PowerShell core DLLs
+        'microsoft.powershell.security.dll',
+        'microsoft.powershell.security.ni.dll',
+        'microsoft.powershell.commands.utility.dll',
+        'microsoft.powershell.commands.utility.ni.dll',
+        'microsoft.powershell.consolehost.dll',
+        'microsoft.powershell.consolehost.ni.dll',
+        # .NET Framework system DLLs
+        'system.configuration.dll',
+        'system.configuration.ni.dll',
+        'system.web.dll',
+        'system.web.ni.dll',
+        'system.core.dll',
+        'system.core.ni.dll',
+        'system.dll',
+        'system.ni.dll',
+        'system.xml.dll',
+        'system.xml.ni.dll',
+        'system.management.automation.dll',
+        'system.management.automation.ni.dll',
+        'system.net.http.dll',
+        'system.net.http.ni.dll',
+        # .NET Framework data/management DLLs (commonly loaded)
+        'system.data.dll',
+        'system.data.ni.dll',
+        'system.transactions.dll',
+        'system.transactions.ni.dll',
+        'system.numerics.dll',
+        'system.numerics.ni.dll',
+        'system.directoryservices.dll',
+        'system.directoryservices.ni.dll',
+        'system.management.dll',
+        'system.management.ni.dll',
+        'microsoft.management.infrastructure.dll',
+        'microsoft.management.infrastructure.ni.dll',
+        'system.runtime.serialization.dll',
+        'system.runtime.serialization.ni.dll',
+        'system.servicemodel.dll',
+        'system.servicemodel.ni.dll',
+        'system.identitymodel.dll',
+        'system.identitymodel.ni.dll',
+        # CLR/Runtime DLLs
+        'clr.dll',
+        'clrjit.dll',
+        'mscorlib.dll',
+        'mscorlib.ni.dll',
+        'mscoreei.dll',
+        'mscoree.dll',
+        # Windows system DLLs that are common
+        'kernel32.dll',
+        'ntdll.dll',
+        'user32.dll',
+        'ole32.dll',
+        'oleaut32.dll',
+        'msvcrt.dll',
+        'rpcrt4.dll',
+        'sechost.dll',
+        'sspicli.dll',
+        'combase.dll',
+        'ucrtbase.dll',
+        'vcruntime140.dll',
+        'vcruntime140_clr0400.dll',
+    })
+
+    # ========================================================================
+    # WHITELISTED .NET NATIVEIMAGES PATHS
+    # DLLs loaded from these paths are trusted system assemblies
+    # ========================================================================
+    whitelisted_dotnet_paths: List[str] = field(default_factory=lambda: [
+        r'c:\windows\assembly\nativeimages',
+        r'c:\windows\microsoft.net\assembly',
+        r'c:\windows\microsoft.net\framework',
+        r'c:\windows\microsoft.net\framework64',
+    ])
+
+    # ========================================================================
+    # LEGITIMATE SYSTEM PROCESSES
+    # Windows processes that commonly load unsigned modules legitimately
+    # ========================================================================
+    legitimate_system_processes: Set[str] = field(default_factory=lambda: {
+        'conhost.exe',      # Console Window Host
+        'dllhost.exe',      # COM Surrogate
+        'svchost.exe',      # Service Host
+        'explorer.exe',     # Windows Explorer
+        'rundll32.exe',     # Run DLL as App
+        'taskhost.exe',     # Task Host Process
+        'taskhostw.exe'     # Task Host Window
+    })
+
+    # ========================================================================
+    # LEGITIMATE RUNTIME DLLS
+    # Common development/runtime DLLs that are often unsigned but legitimate
+    # ========================================================================
+    legitimate_runtime_dlls: Set[str] = field(default_factory=lambda: {
+        # Python runtime (all versions)
+        'python27.dll', 'python36.dll', 'python37.dll', 'python38.dll', 'python39.dll',
+        'python310.dll', 'python311.dll', 'python312.dll', 'python313.dll',
+        '_ctypes.pyd', 'unicodedata.pyd', '_socket.pyd',
+        # Node.js / V8
+        'node.dll', 'v8.dll',
+        # Java runtime
+        'jvm.dll', 'java.dll', 'javaw.dll',
+        # .NET runtime (user-installed versions)
+        'clrjit.dll', 'coreclr.dll',
+        # Ruby runtime
+        'msvcrt-ruby.dll', 'x64-msvcrt-ruby.dll',
+        # Common C/C++ runtimes (user-installed)
+        'msvcp140.dll', 'vcruntime140.dll', 'ucrtbase.dll'
+    })
+
+    # ========================================================================
+    # SUSPICIOUS MODULE NAME PATTERNS
+    # Keywords that indicate potentially malicious modules
+    # ========================================================================
+    suspicious_module_name_patterns: List[str] = field(default_factory=lambda: [
+        'inject', 'loader', 'payload', 'stub', 'dropper',
+        'crypt', 'lock', 'ransom', 'encrypt'
+    ])
+
+    # ========================================================================
+    # MALWARE COMMON CRYPTO DLLS
+    # Crypto libraries frequently abused by ransomware
+    # These are legitimate libraries but suspicious from unusual locations
+    # ========================================================================
+    malware_common_crypto_dlls: Dict[str, str] = field(default_factory=lambda: {
+        # OpenSSL variants (heavily used by ransomware)
+        'libeay32.dll': 'OpenSSL crypto library',
+        'ssleay32.dll': 'OpenSSL SSL library',
+        'libcrypto-1_1.dll': 'OpenSSL 1.1 crypto',
+        'libcrypto-1_1-x64.dll': 'OpenSSL 1.1 crypto (x64)',
+        'libssl-1_1.dll': 'OpenSSL 1.1 SSL',
+        'libssl-1_1-x64.dll': 'OpenSSL 1.1 SSL (x64)',
+        'libcrypto-3.dll': 'OpenSSL 3.0 crypto',
+        'libcrypto-3-x64.dll': 'OpenSSL 3.0 crypto (x64)',
+        # Crypto++ library
+        'cryptopp.dll': 'Crypto++ library',
+        'cryptlib.dll': 'Crypto++ library variant',
+        # Botan crypto library
+        'botan.dll': 'Botan crypto library',
+        'botan-2.dll': 'Botan crypto library v2',
+        # libsodium (modern crypto library, used by some ransomware)
+        'libsodium.dll': 'libsodium crypto library',
+        'libsodium-23.dll': 'libsodium crypto library',
+        # Mbed TLS (formerly PolarSSL)
+        'mbedtls.dll': 'Mbed TLS library',
+        'mbedcrypto.dll': 'Mbed crypto library',
+        # LibTomCrypt
+        'libtomcrypt.dll': 'LibTomCrypt library',
+        # GnuTLS
+        'libgnutls.dll': 'GnuTLS library',
+        'libgcrypt.dll': 'GnuTLS crypto component',
+        # WolfSSL (formerly CyaSSL)
+        'wolfssl.dll': 'WolfSSL library',
+        'cyassl.dll': 'CyaSSL (old WolfSSL)',
+        # ChaCha20/Poly1305 implementations
+        'chacha20.dll': 'ChaCha20 cipher',
+        'poly1305.dll': 'Poly1305 MAC',
+    })
+
+    # ========================================================================
+    # CRYPTO ALGORITHM NAME PATTERNS
+    # Patterns in module names that suggest cryptographic functionality
+    # ========================================================================
+    crypto_algorithm_patterns: List[str] = field(default_factory=lambda: [
+        'aes', 'rsa', 'chacha', 'salsa', 'serpent', 'twofish',
+        'blowfish', 'rc4', 'rc6', 'des', '3des', 'sha256', 'sha512',
+        'x25519', 'ed25519', 'curve25519'
+    ])
+
+    # ========================================================================
+    # SYSTEM PROCESS LEGITIMATE PATHS
+    # Maps system process names to their allowed execution paths
+    # ========================================================================
+    system_process_legitimate_paths: Dict[str, List[str]] = field(default_factory=lambda: {
+        'svchost.exe': [r'c:\windows\system32', r'c:\windows\syswow64'],
+        'lsass.exe': [r'c:\windows\system32'],
+        'csrss.exe': [r'c:\windows\system32', r'c:\windows\syswow64'],
+        'winlogon.exe': [r'c:\windows\system32'],
+        'smss.exe': [r'c:\windows\system32'],
+        'services.exe': [r'c:\windows\system32'],
+        'explorer.exe': [r'c:\windows'],
+        'wininit.exe': [r'c:\windows\system32'],
+        'taskhost.exe': [r'c:\windows\system32'],
+        'taskhostw.exe': [r'c:\windows\system32'],
+    })
+
+    # ========================================================================
+    # LOTL TOOL SUSPICIOUS PATTERNS
+    # Detailed patterns for Living Off The Land tool abuse detection
+    # Maps tool names to their suspicious command-line patterns with descriptions
+    # ========================================================================
+    lotl_tool_patterns: Dict[str, Dict[str, str]] = field(default_factory=lambda: {
+        'powershell': {
+            '-encodedcommand': 'Encoded command execution (obfuscation)',
+            '-enc ': 'Encoded command execution (obfuscation)',
+            '-e ': 'Encoded command execution (obfuscation)',
+            'invoke-expression': 'Dynamic code execution (Invoke-Expression)',
+            'invoke-webrequest': 'Remote web request (potential download)',
+            'iex': 'Dynamic code execution (IEX alias)',
+            'downloadstring': 'Remote code download (DownloadString)',
+            'downloadfile': 'Remote file download (DownloadFile)',
+            'bypass': 'Execution policy bypass',
+            'hidden': 'Hidden window execution',
+            '-w hidden': 'Hidden window execution',
+            'frombase64string': 'Base64 decoding (potential obfuscation)',
+        },
+        'certutil': {
+            '-decode': 'File decoding (potential payload extraction)',
+            '-urlcache': 'URL cache manipulation (file download)',
+            '-f': 'Force operation (bypassing prompts)',
+            'http': 'HTTP download attempt',
+        },
+        'wmic': {
+            'process call create': 'Remote process execution',
+            'shadowcopy delete': 'Shadow copy deletion (anti-recovery)',
+        },
+        'vssadmin': {
+            'delete shadows': 'Shadow copy deletion (anti-recovery)',
+        },
+        'bcdedit': {
+            'recoveryenabled': 'Disabling recovery options (anti-recovery)',
+            'bootstatuspolicy': 'Modifying boot policy (anti-recovery)',
+            'ignoreallfailures': 'Ignoring boot failures (anti-recovery)',
+        },
+        'bitsadmin': {
+            '/transfer': 'Background file transfer (potential download)',
+            '/download': 'File download using BITS',
+        },
+        'wbadmin': {
+            'delete catalog': 'Deleting backup catalog (anti-recovery)',
+            'delete systemstatebackup': 'Deleting system state backup (anti-recovery)',
+        },
+        'schtasks': {
+            '/create': 'Creating scheduled task (persistence)',
+        },
+        'reg': {
+            'add': 'Registry modification (potential persistence)',
+        },
+        'rundll32': {
+            'javascript:': 'JavaScript execution (code injection)',
+            'http': 'HTTP URL loading (remote code execution)',
+        },
+    })
+
+    # ========================================================================
+    # TOR NETWORK PORTS
+    # Ports commonly used by Tor for anonymized communication
+    # ========================================================================
+    tor_network_ports: Set[int] = field(default_factory=lambda: {
+        9001, 9030, 9040, 9050, 9051, 9150
+    })
+
+    # ========================================================================
+    # .NET CRYPTOGRAPHY API PATTERNS
+    # Patterns in PowerShell command lines indicating crypto API usage
+    # Used to detect fileless encryption without external crypto DLLs
+    # ========================================================================
+    dotnet_crypto_api_patterns: List[str] = field(default_factory=lambda: [
+        # AES encryption/decryption
+        'system.security.cryptography.aes',
+        'aes::create',
+        'aescryptoserviceprovider',
+        'aesmanaged',
+        # RSA encryption
+        'system.security.cryptography.rsa',
+        'rsa::create',
+        'rsacryptoserviceprovider',
+        # DES/3DES
+        'descryptoserviceprovider',
+        'tripledescryptoserviceprovider',
+        # Encryption/decryption operations
+        'createencryptor',
+        'createdecryptor',
+        'transformfinalblock',
+        'cryptostream',
+        # Hash algorithms (often used with encryption)
+        'sha256managed',
+        'sha512managed',
+        'md5cryptoserviceprovider',
+        # Other crypto operations
+        'system.security.cryptography.randomnumbergenerator',
+        'rngcryptoserviceprovider',
+        'derivedbytes',
+        'rfc2898derivebytes',  # Password-based key derivation
     ])
 
 

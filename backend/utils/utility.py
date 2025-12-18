@@ -258,7 +258,7 @@ def calculate_file_hash(file_path: str, algorithm: HashAlgorithm) -> Optional[st
         )
         return None
 
-def calculate_file_hashes(file_path: str, algorithms: List[HashAlgorithm]) -> dict[HashAlgorithm, None]:
+def calculate_file_hashes(file_path: str, algorithms: List[HashAlgorithm]) -> dict[HashAlgorithm, Optional[str]]:
     """
     Calculate multiple hashes for a file at once (more efficient than multiple calls).
     Optimized with larger buffer size for faster processing.

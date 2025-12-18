@@ -101,11 +101,15 @@
       <div class="tree-node"
            *ngFor="let node of flattenedTree"
            [class.inactive]="!node.process.is_active"
+           [class.expanded]="node.expanded"
            [style.padding-left.rem]="node.level * 2">
-        <div class="node-line">
+        <div class="node-line" (click)="toggleNodeExpansion(node)">
           <div class="node-indicator" *ngIf="node.level > 0">
             <div class="connector-line"></div>
             <div class="node-dot"></div>
+          </div>
+          <div class="expand-icon">
+            <i class="fas" [class.fa-chevron-right]="!node.expanded" [class.fa-chevron-down]="node.expanded"></i>
           </div>
           <div class="process-info">
             <span class="process-name" [class]="getThreatClass(node.process.threat_assessment.threat_level)">
@@ -113,6 +117,9 @@
               {{ node.process.name }}
             </span>
             <span class="process-pid">PID: {{ node.process.pid }}</span>
+            <span class="dismissed-badge" *ngIf="node.process.dismissed" title="Dismissed: events ignored">
+              Dismissed
+            </span>
             <span class="process-status" [class.active]="node.process.is_active">
               {{ node.process.is_active ? 'ACTIVE' : 'INACTIVE' }}
             </span>
@@ -126,37 +133,103 @@
         </div>
 
         <!-- Expandable Details -->
-        <div class="node-details" *ngIf="node.process.threat_assessment.suspicion_score > 30">
-          <div class="detail-row" *ngIf="node.process.statistics.files_created > 0">
-            <i class="fas fa-file-medical"></i>
-            Files Created: {{ node.process.statistics.files_created }}
+        <div class="node-details" *ngIf="node.expanded">
+          <div class="detail-section">
+            <h4>Process Information</h4>
+            <div class="detail-row">
+              <i class="fas fa-folder"></i>
+              <span class="detail-label">Path:</span>
+              <span class="detail-value">{{ node.process.path || 'N/A' }}</span>
+            </div>
+            <div class="detail-row" *ngIf="node.process.process_details.command_line">
+              <i class="fas fa-terminal"></i>
+              <span class="detail-label">Command Line:</span>
+              <span class="detail-value">{{ node.process.process_details.command_line }}</span>
+            </div>
+            <div class="detail-row">
+              <i class="fas fa-clock"></i>
+              <span class="detail-label">Created:</span>
+              <span class="detail-value">{{ formatDate(node.process.creation_time) }}</span>
+            </div>
+            <div class="detail-row" *ngIf="node.process.process_details.user">
+              <i class="fas fa-user"></i>
+              <span class="detail-label">User:</span>
+              <span class="detail-value">{{ node.process.process_details.user }}</span>
+            </div>
+            <div class="detail-row" *ngIf="node.process.process_details.integrity_level">
+              <i class="fas fa-shield-alt"></i>
+              <span class="detail-label">Integrity Level:</span>
+              <span class="detail-value">{{ node.process.process_details.integrity_level }}</span>
+            </div>
+            <div class="detail-row">
+              <i class="fas fa-certificate"></i>
+              <span class="detail-label">Signed:</span>
+              <span class="detail-value">{{ node.process.process_details.is_signed ? 'Yes' : 'No' }}</span>
+            </div>
           </div>
-          <div class="detail-row" *ngIf="node.process.statistics.files_deleted > 0">
-            <i class="fas fa-file-excel"></i>
-            Files Deleted: {{ node.process.statistics.files_deleted }}
+
+          <div class="detail-section" *ngIf="node.process.statistics.files_created > 0 || node.process.statistics.files_deleted > 0 || node.process.statistics.files_modified > 0">
+            <h4>File Operations</h4>
+            <div class="detail-row" *ngIf="node.process.statistics.files_created > 0">
+              <i class="fas fa-file-medical"></i>
+              <span class="detail-label">Files Created:</span>
+              <span class="detail-value">{{ node.process.statistics.files_created }}</span>
+            </div>
+            <div class="detail-row" *ngIf="node.process.statistics.files_deleted > 0">
+              <i class="fas fa-file-excel"></i>
+              <span class="detail-label">Files Deleted:</span>
+              <span class="detail-value">{{ node.process.statistics.files_deleted }}</span>
+            </div>
+            <div class="detail-row" *ngIf="node.process.statistics.files_modified > 0">
+              <i class="fas fa-file-edit"></i>
+              <span class="detail-label">Files Modified:</span>
+              <span class="detail-value">{{ node.process.statistics.files_modified }}</span>
+            </div>
+            <div class="detail-row" *ngIf="node.process.statistics.high_entropy_files > 0">
+              <i class="fas fa-lock"></i>
+              <span class="detail-label">High Entropy Files:</span>
+              <span class="detail-value">{{ node.process.statistics.high_entropy_files }}</span>
+            </div>
+            <div class="detail-row" *ngIf="node.process.statistics.total_bytes_written > 0">
+              <i class="fas fa-database"></i>
+              <span class="detail-label">Total Bytes Written:</span>
+              <span class="detail-value">{{ formatBytes(node.process.statistics.total_bytes_written) }}</span>
+            </div>
           </div>
-          <div class="detail-row" *ngIf="node.process.statistics.high_entropy_files > 0">
-            <i class="fas fa-lock"></i>
-            High Entropy Files: {{ node.process.statistics.high_entropy_files }}
+
+          <div class="detail-section" *ngIf="node.process.behavioral_flags.has_shadow_copy_deletion || node.process.behavioral_flags.has_elevated_privileges || node.process.behavioral_flags.has_ransom_note_created">
+            <h4>Behavioral Flags</h4>
+            <div class="detail-row warning" *ngIf="node.process.behavioral_flags.has_shadow_copy_deletion">
+              <i class="fas fa-exclamation-triangle"></i>
+              <span class="detail-label">Shadow Copy Deletion Detected</span>
+            </div>
+            <div class="detail-row warning" *ngIf="node.process.behavioral_flags.has_elevated_privileges">
+              <i class="fas fa-shield-alt"></i>
+              <span class="detail-label">Elevated Privileges</span>
+            </div>
+            <div class="detail-row warning" *ngIf="node.process.behavioral_flags.has_ransom_note_created">
+              <i class="fas fa-file-invoice"></i>
+              <span class="detail-label">Ransom Note Created</span>
+            </div>
           </div>
-          <div class="detail-row" *ngIf="node.process.behavioral_flags.has_shadow_copy_deletion">
-            <i class="fas fa-exclamation-triangle"></i>
-            Shadow Copy Deletion Detected
+
+          <div class="detail-section" *ngIf="node.process.threat_assessment.matched_rules.length > 0">
+            <h4>Matched Rules</h4>
+            <div class="rules-list">
+              <span *ngFor="let rule of node.process.threat_assessment.matched_rules" class="rule-badge">
+                <i class="fas fa-gavel"></i>
+                {{ rule.rule_name }}
+              </span>
+            </div>
           </div>
-          <div class="detail-row" *ngIf="node.process.behavioral_flags.has_elevated_privileges">
-            <i class="fas fa-shield-alt"></i>
-            Elevated Privileges
-          </div>
-          <div class="detail-row" *ngIf="node.process.process_details.command_line">
-            <i class="fas fa-terminal"></i>
-            CMD: {{ node.process.process_details.command_line }}
-          </div>
-          <div class="detail-row" *ngIf="node.process.threat_assessment.matched_rules.length > 0">
-            <i class="fas fa-gavel"></i>
-            Matched Rules:
-            <span *ngFor="let rule of node.process.threat_assessment.matched_rules" class="rule-badge">
-              {{ rule.rule_name }}
-            </span>
+
+          <div class="detail-section" *ngIf="node.process.children.length > 0">
+            <h4>Child Processes</h4>
+            <div class="detail-row">
+              <i class="fas fa-sitemap"></i>
+              <span class="detail-label">Children Count:</span>
+              <span class="detail-value">{{ node.process.children.length }}</span>
+            </div>
           </div>
         </div>
       </div>

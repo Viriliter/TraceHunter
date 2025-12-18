@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 from backend.utils import HashAlgorithm
-from backend.utils.utility import calculate_data_hash, copy_file_safe
+from backend.utils.utility import copy_file_safe, calculate_file_hash, calculate_file_hashes
 
 # Absolute path to the project root directory
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent.parent  # core > backend > project root
@@ -53,71 +53,10 @@ class ConfigurationManager:
         """
         return cls()
 
-    def _calculate_config_hash(self, config_dict: Dict[str, Any]) -> str:
-        """
-        Calculate SHA256 hash of configuration data (excluding hash field).
 
-        Args:
-            config_dict: Configuration dictionary
-
-        Returns:
-            Hex string of SHA256 hash
-        """
-        # Remove hash field if present
-        config_copy = config_dict.copy()
-        config_copy.pop("config_hash", None)
-
-        # Convert to JSON string with deterministic ordering
-        import json
-        json_string = json.dumps(config_copy, sort_keys=True)
-
-        # Calculate SHA256 using utility function
-        return calculate_data_hash(json_string, algorithm=HashAlgorithm.SHA256)
-
-    def _verify_config_integrity(self, config_dict: Dict[str, Any]) -> bool:
-        """
-        Verify integrity of configuration by checking hash.
-
-        Args:
-            config_dict: Configuration dictionary to verify
-
-        Returns:
-            True if valid, False if hash mismatch or missing
-        """
-        stored_hash_info = config_dict.get("config_hash")
-        if not stored_hash_info:
-            from backend.utils.logging import LogManager
-            LogManager.get().warning("Configuration hash missing - config may be tampered", source="ConfigurationManager")
-            return False
-
-        stored_hash = stored_hash_info.get("hash")
-        if not stored_hash:
-            from backend.utils.logging import LogManager
-            LogManager.get().warning("Configuration hash value missing", source="ConfigurationManager")
-            return False
-
-        # Calculate current hash
-        calculated_hash = self._calculate_config_hash(config_dict)
-
-        if calculated_hash == stored_hash:
-            from backend.utils.logging import LogManager
-            LogManager.get().info(
-                f"Configuration integrity verified (SHA256: {calculated_hash[:16]}...)",
-                source="ConfigurationManager"
-            )
-            return True
-        else:
-            from backend.utils.logging import LogManager
-            LogManager.get().error(
-                f"Configuration integrity check FAILED!\n"
-                f"  Expected: {stored_hash[:32]}...\n"
-                f"  Calculated: {calculated_hash[:32]}...",
-                source="ConfigurationManager"
-            )
-            return False
 
     def _load_configuration(self):
-        """Load configuration from YAML file with integrity validation"""
+        """Load configuration from YAML file"""
         from backend.utils.logging import LogManager
 
         # If config.yaml doesn't exist but default-config.yaml does, create a copy
@@ -134,21 +73,13 @@ class ConfigurationManager:
                 with open(self.CONFIG_PATH, 'r', encoding='utf-8') as f:
                     config = yaml.safe_load(f) or {}
 
-                # Verify integrity
-                if self._verify_config_integrity(config):
-                    self._config = config
-                    self._config_file_path = self.CONFIG_PATH
-                    LogManager.get().info(
-                        f"Configuration loaded from: {self.CONFIG_PATH}",
-                        source="ConfigurationManager"
-                    )
-                    return
-                else:
-                    LogManager.get().warning(
-                        f"Configuration file {self.CONFIG_PATH} failed integrity check. "
-                        f"Falling back to default configuration.",
-                        source="ConfigurationManager"
-                    )
+                self._config = config
+                self._config_file_path = self.CONFIG_PATH
+                LogManager.get().info(
+                    f"Configuration loaded from: {self.CONFIG_PATH}",
+                    source="ConfigurationManager"
+                )
+                return
             except Exception as e:
                 LogManager.get().error(
                     f"Failed to load configuration from {self.CONFIG_PATH}: {e}. "
@@ -162,23 +93,14 @@ class ConfigurationManager:
                 with open(self.DEFAULT_CONFIG_PATH, 'r', encoding='utf-8') as f:
                     config = yaml.safe_load(f) or {}
 
-                # Verify default config integrity
-                if self._verify_config_integrity(config):
-                    self._config = config
-                    self._config_file_path = self.CONFIG_PATH  # Save to config.yaml
-                    self._using_default_config = True
-                    LogManager.get().warning(
-                        f"Using default configuration from: {self.DEFAULT_CONFIG_PATH}",
-                        source="ConfigurationManager"
-                    )
-                    return
-                else:
-                    LogManager.get().critical(
-                        f"Default configuration file {self.DEFAULT_CONFIG_PATH} failed integrity check! "
-                        f"This is a critical security issue. Exiting application.",
-                        source="ConfigurationManager"
-                    )
-                    sys.exit(1)
+                self._config = config
+                self._config_file_path = self.CONFIG_PATH  # Save to config.yaml
+                self._using_default_config = True
+                LogManager.get().warning(
+                    f"Using default configuration from: {self.DEFAULT_CONFIG_PATH}",
+                    source="ConfigurationManager"
+                )
+                return
             except Exception as e:
                 LogManager.get().critical(
                     f"Failed to load default configuration: {e}. Cannot continue. Exiting.",
@@ -224,7 +146,7 @@ class ConfigurationManager:
         }
 
     def save_configuration(self) -> bool:
-        """Save current configuration to file with integrity hash"""
+        """Save current configuration to file"""
         if self._config_file_path is None:
             from backend.utils.logging import LogManager
             LogManager.get().warning(
@@ -235,31 +157,20 @@ class ConfigurationManager:
 
         try:
             with self._config_lock:
-                # Create copy and remove old hash
+                # Create copy and remove old hash if present
                 config_to_save = self._config.copy()
                 config_to_save.pop("config_hash", None)
-
-                # Calculate hash
-                config_hash = self._calculate_config_hash(config_to_save)
-
-                # Add hash to config
-                from datetime import datetime
-                config_to_save["config_hash"] = {
-                    "algorithm": HashAlgorithm.SHA256.value,
-                    "hash": config_hash,
-                    "timestamp": datetime.now().isoformat()
-                }
 
                 # Save to file
                 with open(self._config_file_path, 'w', encoding='utf-8') as f:
                     yaml.safe_dump(config_to_save, f, default_flow_style=False, sort_keys=False)
 
-                # Update internal config with hash
+                # Update internal config
                 self._config = config_to_save
 
                 from backend.utils.logging import LogManager
                 LogManager.get().info(
-                    f"Configuration saved to: {self._config_file_path} (SHA256: {config_hash[:16]}...)",
+                    f"Configuration saved to: {self._config_file_path}",
                     source="ConfigurationManager"
                 )
                 return True
@@ -273,7 +184,7 @@ class ConfigurationManager:
 
     def get_value(self, key_path: str, default: Any = None) -> Any:
         """
-        Get configuration value using dot notation.
+        Get a configuration value using dot notation.
         Example: get_value("network.backend.host") or get_value("tasks.FilesystemMonitor.enabled")
         """
         with self._config_lock:
@@ -292,7 +203,7 @@ class ConfigurationManager:
 
     def set_value(self, key_path: str, value: Any, save: bool = True) -> bool:
         """
-        Set configuration value using dot notation.
+        Set the configuration value using dot notation.
 
         Args:
             key_path: Dot-separated path to the setting
@@ -310,10 +221,18 @@ class ConfigurationManager:
             for key in keys[:-1]:
                 if key not in config:
                     config[key] = {}
+                elif config[key] is None or not isinstance(config[key], dict):
+                    # If intermediate key is None or not a dict, recreate it
+                    config[key] = {}
                 config = config[key]
 
-            # Set the value
-            config[keys[-1]] = value
+            # Set or delete the value
+            if value is None:
+                # Remove the key if setting to None
+                if keys[-1] in config:
+                    del config[keys[-1]]
+            else:
+                config[keys[-1]] = value
 
             from backend.utils.logging import LogManager
             LogManager.get().debug(
@@ -379,6 +298,27 @@ class ConfigurationManager:
         if port is None:
             port = int(os.environ.get('REDIS_PORT', '6379'))
         return int(port)
+
+    def get_redis_db(self) -> int:
+        """Get Redis database number, fallback to environment variable"""
+        db = self.get_value("network.redis.db")
+        if db is None:
+            db = int(os.environ.get('REDIS_DB', '0'))
+        return int(db)
+
+    def get_redis_password(self) -> Optional[str]:
+        """Get Redis password, fallback to environment variable"""
+        password = self.get_value("network.redis.password")
+        if password is None:
+            password = os.environ.get('REDIS_PASSWORD')
+        return password
+
+    def get_redis_prefix(self) -> str:
+        """Get Redis key prefix, fallback to environment variable"""
+        prefix = self.get_value("network.redis.prefix")
+        if prefix is None:
+            prefix = os.environ.get('REDIS_PREFIX', 'ransomware_detector:')
+        return prefix
 
     # Task Management
     def is_task_enabled(self, task_name: str) -> bool:
@@ -483,7 +423,7 @@ class ConfigurationManager:
             # Get signature info
             sig_info = verify_file_signature(process_path)
 
-            # Get current whitelist
+            # Get the current whitelist
             with self._config_lock:
                 if "whitelist" not in self._config:
                     self._config["whitelist"] = {}
@@ -502,7 +442,7 @@ class ConfigurationManager:
                         processes.remove(proc)
                         break
 
-                # Add new entry with hash
+                # Add a new entry with hash
                 process_entry = {
                     "name": process_name,
                     "path": process_path,
@@ -519,7 +459,7 @@ class ConfigurationManager:
                 processes.append(process_entry)
 
                 LogManager.get().info(
-                    f"Added {process_name} to whitelist (SHA256: {hashes['sha256'][:16]}...)",
+                    f"Added {process_name} to whitelist (SHA256: {hashes[HashAlgorithm.SHA256][:16]}...)",
                     source="ConfigurationManager"
                 )
 

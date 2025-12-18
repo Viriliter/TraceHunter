@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Observable, BehaviorSubject } from 'rxjs';
 import { Alert } from '../models/alert.model';
 import { WebsocketService } from './websocket.service';
@@ -174,5 +174,31 @@ export class AlertService {
   clearAlerts(): void {
     console.log('🗑️ Clearing all alerts');
     this.alertsSubject.next([]);
+  }
+
+  // Dismiss an alert on the backend so future events from same pid or path are ignored
+  dismissAlert(pid?: number, path?: string): Observable<any> {
+    const body: any = {};
+    if (pid !== undefined && pid !== null) body.pid = pid;
+    if (path) body.path = path;
+    const headers = new HttpHeaders({
+      'X-Requested-With': 'XMLHttpRequest',
+      'Content-Type': 'application/json'
+    });
+    return this.http.post(`${this.apiUrl}/alerts/dismiss`, body, { headers });
+  }
+
+  // Quarantine a process by pid and/or path
+  quarantineProcess(pid?: number, path?: string, process_name?: string, reason?: string): Observable<any> {
+    const body: any = {};
+    if (pid !== undefined && pid !== null) body.pid = pid;
+    if (path) body.path = path;
+    if (process_name) body.process_name = process_name;
+    if (reason) body.reason = reason;
+    const headers = new HttpHeaders({
+      'X-Requested-With': 'XMLHttpRequest',
+      'Content-Type': 'application/json'
+    });
+    return this.http.post(`${this.apiUrl}/alerts/quarantine`, body, { headers });
   }
 }

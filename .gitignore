@@ -37,13 +37,10 @@ venv.bak/
 .DS_Store
 
 # Testing
-.pytest_cache/
 .coverage
 .coverage.*
-htmlcov/
 .tox/
 .nox/
-coverage.xml
 *.cover
 .hypothesis/
 
@@ -71,3 +68,4 @@ config.yaml
 Thumbs.db
 desktop.ini
 
+/tools/simulation/test_files/

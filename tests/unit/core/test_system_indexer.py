@@ -118,7 +118,7 @@ def test_needs_indexing_fresh_file():
 
 
 def test_save_and_load_index():
-    """Test saving and loading index with integrity hash"""
+    """Test saving and loading index"""
     print("\n=== Testing Save and Load Index ===")
 
     indexer = SystemIndexer()
@@ -137,8 +137,6 @@ def test_save_and_load_index():
     assert indexer.save_index() is True, "save_index should return True"
     assert os.path.exists(test_index_file), "Index file should be created"
 
-    # Check that hash was added
-    assert "index_hash" in indexer._index_data, "Hash should be added to index data"
 
     # Reset instance and load
     SystemIndexer._SystemIndexer__instance = None
@@ -151,50 +149,6 @@ def test_save_and_load_index():
 
     print("✓ Save and load index working correctly")
 
-
-def test_verify_index_integrity_valid():
-    """Test integrity verification with valid hash"""
-    print("\n=== Testing Index Integrity (Valid) ===")
-
-    indexer = SystemIndexer()
-
-    # Create and save index
-    indexer._index_data = {
-        "indexed_at": datetime.now().isoformat(),
-        "system_info": {"hostname": "test-pc"},
-        "processes": {},
-        "folders": {},
-        "executables": {},
-    }
-    indexer.save_index()
-
-    # Verify integrity
-    assert indexer.verify_index_integrity() is True, "Valid index should pass integrity check"
-    print("✓ Integrity verification passed for valid index")
-
-
-def test_verify_index_integrity_tampered():
-    """Test integrity verification detects tampering"""
-    print("\n=== Testing Index Integrity (Tampered) ===")
-
-    indexer = SystemIndexer()
-
-    # Create and save index
-    indexer._index_data = {
-        "indexed_at": datetime.now().isoformat(),
-        "system_info": {"hostname": "test-pc"},
-        "processes": {},
-        "folders": {},
-        "executables": {},
-    }
-    indexer.save_index()
-
-    # Tamper with the data (but keep hash)
-    indexer._index_data["system_info"]["hostname"] = "tampered-pc"
-
-    # Verify integrity should fail
-    assert indexer.verify_index_integrity() is False, "Tampered index should fail integrity check"
-    print("✓ Integrity verification correctly detected tampering")
 
 
 def test_progress_callback():

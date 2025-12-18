@@ -7,6 +7,7 @@ from backend.core.base_task import BaseTask
 
 SHUTDOWN_TIMEOUT = 15.0  # seconds
 TASK_STOP_TIMEOUT = 5.0  # seconds
+WATCHDOG_INTERVAL = 5.0  # seconds – how often watchdog scans tasks when idle
 
 class TaskManager:
     __instance: Optional['TaskManager'] = None
@@ -33,6 +34,8 @@ class TaskManager:
         self.__tasks: dict[str, asyncio.Task] = {}
         self.__shutdown = False
         self.__watchdog_task: Optional[asyncio.Task] = None  # Track watchdog task separately
+        # Persistent shutdown event used by watchdog for low-CPU waiting
+        self.__shutdown_event: asyncio.Event = asyncio.Event()
         self._initialized = True
 
     @classmethod
@@ -64,7 +67,18 @@ class TaskManager:
         return async_task
 
     def run_forever(self) -> None:
+        """
+        Start the event loop and run indefinitely. This method blocks until shutdown is called.
+        :return:
+        """
         LogManager.get().info("Background services started.", source="TaskManager")
+
+        # Ensure watchdog control flags are reset for a fresh run
+        self.__shutdown = False
+        try:
+            self.__shutdown_event.clear()
+        except Exception:
+            pass
 
         # Start watchdog before running the loop and store the task reference
         try:
@@ -79,10 +93,19 @@ class TaskManager:
             self.shutdown()
 
     def shutdown(self) -> None:
+        """
+        Initiate graceful shutdown of all tasks and stop the event loop.
+        :return:
+        """
         LogManager.get().info("Shutting down background services...", source="TaskManager")
 
         # Set shutdown flag to stop watchdog
         self.__shutdown = True
+        # Wake up watchdog immediately if it's sleeping
+        try:
+            self.__shutdown_event.set()
+        except Exception:
+            pass
 
         # Cancel watchdog task immediately - it will exit on next iteration
         if self.__watchdog_task and not self.__watchdog_task.done():
@@ -282,15 +305,12 @@ class TaskManager:
 
         while not self.__shutdown:
             try:
-                # Use interruptible sleep by waiting for shutdown flag with timeout
-                # This allows immediate exit when shutdown is requested
+                # Low-CPU, interruptible wait: either shutdown event triggers, or timeout elapses
                 try:
-                    await asyncio.wait_for(
-                        asyncio.Event().wait(),  # Wait forever (or until cancelled)
-                        timeout=5.0  # But timeout after 5 seconds to check tasks
-                    )
+                    await asyncio.wait_for(self.__shutdown_event.wait(), timeout=WATCHDOG_INTERVAL)
                 except asyncio.TimeoutError:
-                    pass  # Timeout is expected - time to check tasks
+                    # Expected in normal operation; simply proceed to scan tasks
+                    pass
 
                 # Check shutdown flag again after sleep
                 if self.__shutdown:
@@ -383,7 +403,7 @@ class TaskManager:
             except Exception as e:
                 LogManager.get().error(f"Error in watchdog loop: {type(e).__name__}: {e}", source="TaskManager")
                 # Don't crash watchdog on errors, just log and continue
-                await asyncio.sleep(0.1)  # Brief pause before retrying
+                await asyncio.sleep(0.25)  # Brief pause before retrying to avoid tight loop
 
         LogManager.get().debug("Watchdog stopped", source="TaskManager")
 

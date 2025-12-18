@@ -33,16 +33,13 @@ class ProcessMonitor(BaseMonitor):
     SAMPLING_FLUSH_INTERVAL_SECONDS = 0.1  # Force process all events after this many seconds
 
     # Windows native cryptographic libraries (legitimate, used for tracking only)
-    # These are standard Windows crypto APIs, not third-party libraries
-    WINDOWS_CRYPTO_LIBRARIES = [
-        'bcrypt.dll',  # Windows CNG (Cryptography Next Generation)
-        'advapi32.dll',  # Advanced Windows API (includes CryptoAPI)
-        'crypt32.dll',  # Windows Crypto API
-        'cryptbase.dll',  # Crypto base support
-        'cryptsp.dll',  # Crypto service provider
-        'ncrypt.dll',  # Windows CNG key storage
-        'ncryptprov.dll'  # CNG provider
-    ]
+    # Import centralized patterns from detection_thresholds
+    # All crypto libraries and whitelists are now centrally managed
+    @staticmethod
+    def _get_patterns():
+        """Get centralized patterns from detection_thresholds"""
+        from backend.core.detection_thresholds import PATTERNS
+        return PATTERNS
 
     def __init__(self, broker: MessageBroker):
         super().__init__(broker)
@@ -87,7 +84,7 @@ class ProcessMonitor(BaseMonitor):
         if process_id == -1 or parent_process_id == -1:
             return None
 
-        # Sysmon provides Image (process path) directly in DOS format
+        # Sysmon provides Image (process path) directly in the DOS format
         proc_path = event_data.get("Image", "Unknown")
         proc_name = proc_path.split("\\")[-1] if "\\" in proc_path else proc_path
 
@@ -470,11 +467,27 @@ class ProcessMonitor(BaseMonitor):
             self._cleanup_stale_module_cache()
             self.__cleanup_counter = 0
 
-        is_windows_crypto_lib = module_name in ProcessMonitor.WINDOWS_CRYPTO_LIBRARIES
+        # Get centralized patterns
+        patterns = ProcessMonitor._get_patterns()
+
+        # Check if the module is a whitelisted .NET/system DLL (skip these to reduce noise)
+        if module_name in patterns.whitelisted_dotnet_dlls:
+            return None  # Skip whitelisted DLLs completely
+
+        # Check if the module is loaded from a whitelisted .NET path (NativeImages, GAC, etc.)
+        module_path_lower = resolved_event.get("module_path", "").lower()
+        for whitelisted_path in patterns.whitelisted_dotnet_paths:
+            if module_path_lower.startswith(whitelisted_path):
+                return None  # Skip modules from trusted .NET paths
+
+        # Check for crypto libraries (both Windows native and .NET)
+        is_windows_crypto_lib = module_name in patterns.windows_crypto_libraries
+        is_dotnet_crypto_lib = module_name in patterns.dotnet_crypto_libraries
+        is_crypto_library = is_windows_crypto_lib or is_dotnet_crypto_lib
 
         # Only publish events for crypto libraries or unsigned modules
         # This significantly reduces event volume
-        if not is_windows_crypto_lib and resolved_event.get("is_signed"):
+        if not is_crypto_library and resolved_event.get("is_signed"):
             # Skip signed non-crypto modules to reduce noise
             return None
 
@@ -485,13 +498,15 @@ class ProcessMonitor(BaseMonitor):
             "module_path": resolved_event.get("module_path"),
             "is_signed": resolved_event.get("is_signed"),
             "signature_status": resolved_event.get("signature_status"),
-            "is_crypto_library": is_windows_crypto_lib,  # Windows native crypto
+            "is_crypto_library": is_crypto_library,
+            "is_dotnet_crypto": is_dotnet_crypto_lib,  # Track .NET crypto specifically
         }
 
-        # Log Windows crypto library loads for tracking
-        if is_windows_crypto_lib:
+        # Log crypto library loads for tracking
+        if is_crypto_library:
+            crypto_type = "Windows native" if is_windows_crypto_lib else ".NET"
             LogManager.get().debug(
-                f"Windows crypto library loaded - {module_name} by {process_name} (PID: {process_id})",
+                f"{crypto_type} crypto library loaded - {module_name} by {process_name} (PID: {process_id})",
                 source=self.task_name
             )
 

@@ -10,6 +10,7 @@ from typing import Dict, List, Optional, Set, Deque
 from dataclasses import dataclass, field
 import psutil
 
+from backend.core.redis_state_manager import RedisStateManager
 from backend.monitors.filesystem_monitor import FilesystemMonitor
 from backend.monitors.registery_monitor import RegistryMonitor
 from backend.monitors.process_monitor import ProcessMonitor
@@ -35,6 +36,10 @@ class RuleMatch:
     process_id: int
     details: Dict
     related_event_ids: List[str] = field(default_factory=list)
+
+
+# Maximum suspicion score limit to prevent runaway scores
+MAX_SUSPICION_SCORE = 300.0
 
 
 @dataclass
@@ -105,6 +110,19 @@ class ProcessNode:
     threat_level: str = "Low"
     matched_rules: List[RuleMatch] = field(default_factory=list)
 
+    # Alert tracking
+    alert_generated: bool = False  # Track if an alert was generated for this process
+    alert_threat_level: Optional[str] = None  # Store the threat level when alert was generated
+
+    # Child behavior tracking for parent process detection
+    # Tracks what suspicious behaviors children exhibited
+    # Format: {behavior_category: {child_pid: count}}
+    children_behavior_patterns: Dict[str, Dict[int, int]] = field(default_factory=dict)
+    # Total count of suspicious children
+    suspicious_children_count: int = 0
+    # Unique suspicious children PIDs
+    suspicious_children_pids: Set[int] = field(default_factory=set)
+
     # Temporal tracking
     last_activity_time: datetime = field(default_factory=datetime.now)
     activity_window_start: datetime = field(default_factory=datetime.now)
@@ -143,7 +161,7 @@ class ProcessTree:
 
         self._processes[pid] = node
 
-        # Auto-fill parent chain if enabled
+        # Autofill parent chain if enabled
         if auto_fill_parents and ppid and ppid not in self._processes:
             self.add_parent_chain(ppid)
 
@@ -210,11 +228,11 @@ class ProcessTree:
             pass
 
     def get_all_processes(self) -> dict[int, ProcessNode]:
-        """Get all processes in tree"""
+        """Get all processes in the tree"""
         return self._processes
 
     def get_process(self, pid: int) -> Optional[ProcessNode]:
-        """Get process node by PID"""
+        """Get the process node by PID"""
         return self._processes.get(pid)
 
     def get_children(self, pid: int) -> List[ProcessNode]:
@@ -234,17 +252,27 @@ class ProcessTree:
         return descendants
 
     def get_parent(self, pid: int) -> Optional[ProcessNode]:
-        """Get parent process node"""
+        """Get the parent process node"""
         node = self._processes.get(pid)
         if node and node.ppid:
-            return self._processes.get(node.ppid)
+            parent = self._processes.get(node.ppid)
+            if parent:
+                return parent
+            # Parent not in tree - try to add it
+            try:
+                self.add_parent_chain(node.ppid, max_depth=3)
+                return self._processes.get(node.ppid)
+            except Exception:
+                pass
         return None
 
     def get_ancestors(self, pid: int) -> List[ProcessNode]:
-        """Get all ancestors up to root process"""
+        """Get all ancestors up to the root process"""
         ancestors = []
+        visited = set()  # Prevent infinite loops
         current = self.get_parent(pid)
-        while current:
+        while current and current.pid not in visited:
+            visited.add(current.pid)
             ancestors.append(current)
             current = self.get_parent(current.pid)
         return ancestors
@@ -557,6 +585,20 @@ class ProcessTree:
         Returns:
             Dictionary representation of the node
         """
+        # Determine if this process is dismissed (by PID or path)
+        dismissed_flag = False
+        try:
+            dismissed_pids = RedisStateManager.get().get_set("dismissed:pids")
+            dismissed_paths = RedisStateManager.get().get_set("dismissed:paths")
+            path_normalized = str(node.path).lower() if node.path else ""
+
+            if node.pid in dismissed_pids:
+                dismissed_flag = True
+            elif path_normalized and path_normalized in dismissed_paths:
+                dismissed_flag = True
+        except Exception:
+            dismissed_flag = False
+
         serialized = {
             "pid": node.pid,
             "ppid": node.ppid,
@@ -565,6 +607,8 @@ class ProcessTree:
             "creation_time": ProcessTree.serialize_datetime(node.creation_time),
             "is_active": node.is_active,
             "termination_time": ProcessTree.serialize_datetime(node.termination_time),
+            # Dismissal state (for UI labeling)
+            "dismissed": dismissed_flag,
 
             # Statistics
             "statistics": {
@@ -838,7 +882,7 @@ class DetectionEngine(BaseTask, ABC):
         """Main loop: process monitor events and perform detection"""
         LogManager.get().info("Detection Engine started and listening for monitor events...", source=self.task_name)
 
-        # Start periodic tree printing task
+        # Start the periodic tree printing task
         #self._tree_print_task = asyncio.create_task(self._periodic_tree_print())
 
         async for event in self._broker.subscribe(Channel.MONITOR, stop_check=self.is_stopped):
@@ -869,6 +913,22 @@ class DetectionEngine(BaseTask, ABC):
                 LogManager.get().trace(f"Skipping event with missing process info", source=self.task_name)
                 return
 
+            # Suppress processing if the user dismissed this PID or executable path
+            try:
+                dismissed_pids = RedisStateManager.get().get_set("dismissed:pids")
+                dismissed_paths = RedisStateManager.get().get_set("dismissed:paths")
+                path_normalized = str(process_path).lower() if process_path else ""
+
+                if process_id in dismissed_pids or (path_normalized and path_normalized in dismissed_paths):
+                    LogManager.get().trace(
+                        f"Skipping dismissed entity: pid={process_id}, path={process_path}",
+                        source=self.task_name
+                    )
+                    return
+            except Exception:
+                # Proceed normally on any unexpected error in dismissal check
+                pass
+
             # Log received events for debugging
             LogManager.get().trace(
                 f"Processing event: provider={event.get_provider()}, activity={activity}, "
@@ -876,8 +936,13 @@ class DetectionEngine(BaseTask, ABC):
                 source=self.task_name
             )
 
-            # Ensure process is tracked in tree
-            ppid = resolve_ppid(process_id)
+            # Ensure the process is tracked in the tree
+            # First try to get PPID from event details (Sysmon preserves this even after termination)
+            ppid = details.get("parent_process_id")
+            if not ppid:
+                # Fallback to psutil (only works if process is still running)
+                ppid = resolve_ppid(process_id)
+
             process_node = self.process_tree.add_process(
                 pid=process_id,
                 ppid=ppid,
@@ -910,7 +975,7 @@ class DetectionEngine(BaseTask, ABC):
             # Apply correlation rules and analyze behavior
             await self._apply_correlation_rules(process_node)
 
-            # Update threat level and generate alerts if needed
+            # Update the threat level and generate alerts if needed
             await self._evaluate_and_alert(process_node)
 
         except Exception as e:
@@ -931,20 +996,21 @@ class DetectionEngine(BaseTask, ABC):
             # Track file extension
             file_path = details.get("file_path", "")
             if file_path and '.' in file_path:
-                ext = file_path.rsplit('.', 1)[-1].lower()
+                ext = '.' + file_path.rsplit('.', 1)[-1].lower()  # Add dot prefix for comparison
                 process_node.file_extensions_modified.add(ext)
 
-                # Check for ransomware extensions
-                ransomware_extensions = [
-                    'encrypted', 'locked', 'crypto', 'crypt', 'enc',
-                    'locky', 'cerber', 'zepto', 'wannacry', 'ryuk'
-                ]
-                if ext in ransomware_extensions:
+                # Check for ransomware extensions (case-insensitive using centralized patterns)
+                # PATTERNS.suspicious_new_extensions contains extensions like '.encrypted', '.locked', etc.
+                if ext in PATTERNS.suspicious_new_extensions:
                     process_node.suspicion_score += 15.0
                     LogManager.get().warning(
                         f"Ransomware extension detected: {file_path} by {process_node.name} (PID: {process_node.pid})",
                         source=self.task_name
                     )
+
+                    # Propagate suspicion to the parent process (ransomware often uses child processes)
+                    # The parent is likely the ransomware launcher/orchestrator
+                    self._propagate_score_to_ancestors(process_node, 10.0, f"Child created ransomware file: {ext}")
 
         elif activity == FilesystemMonitor.ActivityTypes.FILE_DELETION:
             process_node.files_deleted += 1
@@ -972,6 +1038,8 @@ class DetectionEngine(BaseTask, ABC):
                 f"Shadow copy deletion detected by {process_node.name} (PID: {process_node.pid})",
                 source=self.task_name
             )
+            # Shadow copy deletion is a strong ransomware indicator - propagate to parents
+            self._propagate_score_to_ancestors(process_node, 20.0, "Child deleted shadow copies")
 
         elif activity == "RansomNoteCreated":
             process_node.has_ransom_note_created = True
@@ -980,12 +1048,14 @@ class DetectionEngine(BaseTask, ABC):
                 f"Ransom note creation detected by {process_node.name} (PID: {process_node.pid})",
                 source=self.task_name
             )
+            # Ransom note is a critical ransomware indicator - propagate heavily to parents
+            self._propagate_score_to_ancestors(process_node, 25.0, "Child created ransom note")
 
-        # Check for high entropy files and add immediate suspicion score
+        # Check for high-entropy files and add an immediate suspicion score
         entropy = details.get("entropy", -1)
         if isinstance(entropy, (int, float)) and entropy > self.thresholds.high_entropy_threshold:
             process_node.high_entropy_files += 1
-            # Add suspicion score for each high-entropy file
+            # Add a suspicion score for each high-entropy file
             process_node.suspicion_score += 2.5
 
             # Extra score if we're seeing a pattern (multiple high-entropy files)
@@ -997,6 +1067,8 @@ class DetectionEngine(BaseTask, ABC):
                     f"Multiple high-entropy files detected: {process_node.high_entropy_files} files by {process_node.name} (PID: {process_node.pid})",
                     source=self.task_name
                 )
+                # Multiple high-entropy files indicate encryption - propagate to parents
+                self._propagate_score_to_ancestors(process_node, 8.0, f"Child created {process_node.high_entropy_files} high-entropy files")
 
     async def _handle_registry_event(self, process_node: ProcessNode, activity: str, details: dict, event: Event) -> None:
         """Handle registry monitoring events"""
@@ -1019,6 +1091,8 @@ class DetectionEngine(BaseTask, ABC):
                 f"Registry persistence detected: {process_node.name} (PID: {process_node.pid}) modified {target_object}",
                 source=self.task_name
             )
+            # Propagate to parents - persistence is a strong malware indicator
+            self._propagate_score_to_ancestors(process_node, 15.0, "Child modified registry persistence keys")
 
         # Check for wallpaper change
         if "Desktop\\Wallpaper" in target_object or "Control Panel\\Desktop" in target_object:
@@ -1027,6 +1101,8 @@ class DetectionEngine(BaseTask, ABC):
                 f"Wallpaper registry modification detected by {process_node.name} (PID: {process_node.pid})",
                 source=self.task_name
             )
+            # Propagate to parents - wallpaper change is ransomware behavior
+            self._propagate_score_to_ancestors(process_node, 12.0, "Child modified desktop wallpaper")
 
         # Check for Windows Defender disabling
         defender_keys = [
@@ -1041,6 +1117,8 @@ class DetectionEngine(BaseTask, ABC):
                 f"Windows Defender tampering detected by {process_node.name} (PID: {process_node.pid})",
                 source=self.task_name
             )
+            # Propagate to parents - disabling AV is critical malware behavior
+            self._propagate_score_to_ancestors(process_node, 25.0, "Child disabled Windows Defender")
 
     async def _handle_network_event(self, process_node: ProcessNode, activity: str, details: dict, event: Event) -> None:
         """Handle network monitoring events from NetworkMonitor"""
@@ -1077,12 +1155,16 @@ class DetectionEngine(BaseTask, ABC):
                             f"Port scanning detected: {process_node.name} (PID: {process_node.pid})",
                             source=self.task_name
                         )
+                        # Propagate to parents - port scanning indicates reconnaissance
+                        self._propagate_score_to_ancestors(process_node, 15.0, "Child performed port scanning")
                     elif indicator == "high_frequency":
                         process_node.suspicion_score += 15.0
                         LogManager.get().warning(
                             f"High-frequency beaconing detected: {process_node.name} (PID: {process_node.pid}) -> {remote_ip}:{remote_port}",
                             source=self.task_name
                         )
+                        # Propagate to parents - beaconing indicates C2 communication
+                        self._propagate_score_to_ancestors(process_node, 12.0, "Child performed C2 beaconing")
                     elif indicator.startswith("suspicious_port_"):
                         port_num = indicator.split("_")[-1]
                         process_node.suspicion_score += 18.0
@@ -1090,10 +1172,14 @@ class DetectionEngine(BaseTask, ABC):
                             f"Connection to suspicious port {port_num}: {process_node.name} (PID: {process_node.pid}) -> {remote_ip}:{remote_port}",
                             source=self.task_name
                         )
+                        # Propagate to parents - suspicious port usage
+                        self._propagate_score_to_ancestors(process_node, 14.0, f"Child connected to suspicious port {port_num}")
 
             # Check for connections to multiple unique IPs (potential C2 or lateral movement)
             if len(process_node.external_ips_contacted) > 10:
                 process_node.suspicion_score += 8.0
+                # Propagate to parents - multiple connections indicate scanning/lateral movement
+                self._propagate_score_to_ancestors(process_node, 6.0, f"Child connected to {len(process_node.external_ips_contacted)} unique IPs")
 
         elif activity == NetworkMonitor.ActivityTypes.TCP_SEND:
             # TCP data sent - track for potential exfiltration
@@ -1107,6 +1193,8 @@ class DetectionEngine(BaseTask, ABC):
                         f"Large data transfer: {process_node.name} (PID: {process_node.pid}) sent {size / (1024*1024):.2f} MB to {remote_ip}:{remote_port}",
                         source=self.task_name
                     )
+                    # Propagate to parents - large transfer may indicate exfiltration
+                    self._propagate_score_to_ancestors(process_node, 10.0, f"Child transferred {size / (1024*1024):.2f} MB")
 
                 # Check for data exfiltration pattern (large cumulative uploads)
                 total_mb = process_node.network_uploads_bytes / (1024 * 1024)
@@ -1116,6 +1204,8 @@ class DetectionEngine(BaseTask, ABC):
                         f"Potential data exfiltration: {process_node.name} (PID: {process_node.pid}) uploaded {total_mb:.2f} MB total",
                         source=self.task_name
                     )
+                    # Propagate to parents - cumulative exfiltration is critical
+                    self._propagate_score_to_ancestors(process_node, 12.0, f"Child exfiltrated {total_mb:.2f} MB total")
 
         elif activity == NetworkMonitor.ActivityTypes.UDP_SEND:
             # UDP send - less common for ransomware but can be used for DNS exfiltration
@@ -1129,6 +1219,8 @@ class DetectionEngine(BaseTask, ABC):
                     f"Potential DNS tunneling: {process_node.name} (PID: {process_node.pid}) large UDP to port 53",
                     source=self.task_name
                 )
+                # Propagate to parents - DNS tunneling indicates data exfiltration
+                self._propagate_score_to_ancestors(process_node, 8.0, "Child used DNS tunneling")
 
         elif activity == NetworkMonitor.ActivityTypes.TCP_DISCONNECT:
             # TCP disconnection - log for forensics
@@ -1145,6 +1237,8 @@ class DetectionEngine(BaseTask, ABC):
                 f"Tor network connection detected: {process_node.name} (PID: {process_node.pid}) -> {remote_ip}:{remote_port}",
                 source=self.task_name
             )
+            # Propagate to parents - Tor usage indicates anonymization attempt
+            self._propagate_score_to_ancestors(process_node, 20.0, "Child used Tor network")
 
         # Check for connections from unsigned/suspicious processes
         if not process_node.is_signed and is_suspicious:
@@ -1153,6 +1247,8 @@ class DetectionEngine(BaseTask, ABC):
                 f"Unsigned process with suspicious network activity: {process_node.name} (PID: {process_node.pid})",
                 source=self.task_name
             )
+            # Propagate to parents - unsigned process with network activity
+            self._propagate_score_to_ancestors(process_node, 8.0, "Child is unsigned with suspicious network activity")
 
     async def _handle_io_event(self, process_node: ProcessNode, activity: str, details: dict, event: Event) -> None:
         """Handle I/O monitoring events (file and registry)"""
@@ -1170,7 +1266,7 @@ class DetectionEngine(BaseTask, ABC):
         if activity == ProcessMonitor.ActivityTypes.PROCESS_CREATION:
             process_node.is_active = True
 
-            # Extract command line if available
+            # Extract the command line if available
             command_line = details.get("command_line")
             if command_line:
                 process_node.command_line = command_line
@@ -1179,6 +1275,45 @@ class DetectionEngine(BaseTask, ABC):
                 if DetectionEngine._is_obfuscated_command_line(command_line):
                     process_node.uses_obfuscated_command_line = True
                     process_node.suspicion_score += 15.0
+                    # Propagate to parents - obfuscated commands indicate malicious intent
+                    self._propagate_score_to_ancestors(process_node, 12.0, "Child used obfuscated command line")
+
+                # Check for .NET crypto API usage in PowerShell command lines
+                # This detects fileless encryption that doesn't load external crypto DLLs
+                if process_node.name and 'powershell' in process_node.name.lower():
+                    cmd_lower = command_line.lower()
+                    crypto_patterns_found = []
+
+                    for pattern in self.patterns.dotnet_crypto_api_patterns:
+                        if pattern in cmd_lower:
+                            crypto_patterns_found.append(pattern)
+
+                    if crypto_patterns_found:
+                        # Mark as crypto library usage (even though no DLL was loaded)
+                        for pattern in crypto_patterns_found:
+                            process_node.crypto_libraries_loaded.add(f".NET:{pattern}")
+
+                        # Add suspicion score for crypto API usage
+                        crypto_score = min(len(crypto_patterns_found) * 8.0, 30.0)  # Cap at 30
+                        process_node.suspicion_score += crypto_score
+
+                        LogManager.get().warning(
+                            f".NET crypto API usage detected in PowerShell: {process_node.name} (PID: {process_node.pid}, PPID: {process_node.ppid}) - "
+                            f"Patterns: {', '.join(crypto_patterns_found[:3])} (Score: +{crypto_score})",
+                            source=self.task_name
+                        )
+
+                        # Propagate to parents - crypto API usage indicates encryption
+                        # Use higher multiplier (0.85) since crypto is critical behavior
+                        LogManager.get().debug(
+                            f"Attempting to propagate {crypto_score * 0.85:.1f} points from {process_node.name} (PID: {process_node.pid}, PPID: {process_node.ppid})",
+                            source=self.task_name
+                        )
+                        self._propagate_score_to_ancestors(
+                            process_node,
+                            crypto_score * 0.85,
+                            f"Child used .NET crypto APIs: {', '.join(crypto_patterns_found[:2])}"
+                        )
 
             # Extract Sysmon-specific fields from Sysmon Event ID 1
             if "hashes" in details:
@@ -1205,11 +1340,13 @@ class DetectionEngine(BaseTask, ABC):
             if "parent_image" in details:
                 process_node.parent_image = details.get("parent_image")
 
-                # Check if spawned from suspicious parent
+                # Check if spawned from the suspicious parent
                 parent = self.process_tree.get_parent(process_node.pid)
                 if parent and parent.suspicion_score > 50:
                     process_node.spawned_from_suspicious_parent = True
                     process_node.suspicion_score += 20.0
+                    # Propagate back to parent - child inherits parent's suspicion
+                    self._propagate_score_to_ancestors(process_node, 15.0, "Child spawned from suspicious parent")
 
             # User context
             if "user" in details:
@@ -1220,7 +1357,7 @@ class DetectionEngine(BaseTask, ABC):
             if parent_pid and parent_pid != process_node.ppid:
                 # Update parent PID if event provides better info
                 process_node.ppid = parent_pid
-                # Re-link to parent in tree
+                # Re-link to parent in the tree
                 if parent_pid in self.process_tree.get_all_processes():
                     self.process_tree.get_process(parent_pid).children.add(process_node.pid)
                 else:
@@ -1234,7 +1371,7 @@ class DetectionEngine(BaseTask, ABC):
             )
 
         elif activity == ProcessMonitor.ActivityTypes.PROCESS_TERMINATION:
-            # Process terminated - update process state in tree
+            # Process terminated - update process state in the tree
             if process_node:
                 process_node.is_active = False
                 process_node.termination_time = datetime.now()
@@ -1248,8 +1385,8 @@ class DetectionEngine(BaseTask, ABC):
                     source=self.task_name
                 )
 
-                # Note: Keep process in tree for forensic analysis
-                # Don't remove it immediately as it may be needed for correlation
+                # Note: Keep the process in the tree for forensic analysis
+                # Don't remove it immediately as it may be necessary for correlation
 
         elif activity == ProcessMonitor.ActivityTypes.MODULE_LOAD:
             # Module (DLL/EXE) load event from Sysmon Event ID 7
@@ -1281,7 +1418,7 @@ class DetectionEngine(BaseTask, ABC):
                     source=self.task_name
                 )
 
-            # Detect whether module is suspicious or not
+            # Detect whether a module is suspicious or not
             suspicion_indicators = self._analyze_module_suspicion(
                 process_node=process_node,
                 module_name=module_name,
@@ -1306,6 +1443,14 @@ class DetectionEngine(BaseTask, ABC):
                     f"Reasons: {', '.join(suspicion_indicators['reasons'])} (Score: +{suspicion_weight})",
                     source=self.task_name
                 )
+
+                # Propagate to parents if significant suspicion weight (crypto + suspicious location)
+                if suspicion_weight >= 10.0:
+                    self._propagate_score_to_ancestors(
+                        process_node,
+                        suspicion_weight * 0.5,
+                        f"Child loaded suspicious module: {module_name}"
+                    )
 
     # ============================================================================
     # MODULE SUSPICION ANALYSIS
@@ -1354,10 +1499,17 @@ class DetectionEngine(BaseTask, ABC):
             location_score += 10.0
             reasons.append("loaded from Recycle Bin")
 
+        # Use centralized whitelists from PATTERNS
+        is_legitimate_process = process_node.name.lower() in self.patterns.legitimate_system_processes if process_node.name else False
+        is_legitimate_runtime = module_name.lower() in self.patterns.legitimate_runtime_dlls
+
         # Factor 2: Signature analysis (weighted)
         signature_score = 0.0
         if not is_signed:
-            if not is_system_dir and not is_program_files:
+            # Skip scoring for legitimate system processes loading runtime DLLs
+            if is_legitimate_process and is_legitimate_runtime:
+                pass  # No penalty for legitimate scenario
+            elif not is_system_dir and not is_program_files:
                 signature_score += 4.0
                 reasons.append("unsigned from non-standard location")
 
@@ -1365,18 +1517,20 @@ class DetectionEngine(BaseTask, ABC):
             signature_score += 8.0
             reasons.append("invalid signature")
         elif signature_status == "Unavailable" and not is_system_dir:
-            signature_score += 2.0
+            # Don't penalize if it's a legitimate runtime DLL
+            if not is_legitimate_runtime:
+                signature_score += 2.0
 
         # Factor 3: Process context analysis
         context_score = 0.0
 
-        # Check if parent process is suspicious
+        # Check if a parent process is suspicious
         parent = self.process_tree.get_parent(process_node.pid)
         if parent and parent.suspicion_score > 50:
             context_score += 5.0
             reasons.append(f"parent process ({parent.name}) is suspicious")
 
-        # Check if process itself already has high suspicion
+        # Check if a process itself already has high suspicion
         if process_node.suspicion_score > 60:
             context_score += 3.0
             reasons.append("process already flagged as suspicious")
@@ -1388,12 +1542,9 @@ class DetectionEngine(BaseTask, ABC):
 
         # Factor 4: Module name analysis
         name_score = 0.0
-        suspicious_names = [
-            'inject', 'loader', 'payload', 'stub', 'dropper',
-            'crypt', 'lock', 'ransom', 'encrypt'
-        ]
 
-        for suspicious_keyword in suspicious_names:
+        # Use centralized suspicious name patterns from PATTERNS
+        for suspicious_keyword in self.patterns.suspicious_module_name_patterns:
             if suspicious_keyword in module_name.lower():
                 name_score += 6.0
                 reasons.append(f"suspicious name pattern: '{suspicious_keyword}'")
@@ -1410,12 +1561,12 @@ class DetectionEngine(BaseTask, ABC):
         # Factor 5: Timing and behavioral context
         behavior_score = 0.0
 
-        # Check if crypto library was recently loaded by same process
+        # Check if a crypto library was recently loaded by the same process
         if process_node.crypto_libraries_loaded and not is_signed:
             behavior_score += 5.0
             reasons.append("unsigned module after crypto library load")
 
-        # Check if process made shadow copy deletions
+        # Check if a process made shadow copy deletions
         if process_node.has_shadow_copy_deletion:
             behavior_score += 6.0
             reasons.append("process deleted shadow copies")
@@ -1423,57 +1574,11 @@ class DetectionEngine(BaseTask, ABC):
         # Factor 6: Malicious crypto library usage patterns
         crypto_score = 0.0
 
-        # Common crypto DLLs used by ransomware and malware
-        # These are legitimate crypto libraries, but suspicious when used by non-signed executables
-        # from unusual locations
-        malware_common_crypto_dlls = {
-            # OpenSSL variants (heavily used by ransomware)
-            'libeay32.dll': 'OpenSSL crypto library',
-            'ssleay32.dll': 'OpenSSL SSL library',
-            'libcrypto-1_1.dll': 'OpenSSL 1.1 crypto',
-            'libcrypto-1_1-x64.dll': 'OpenSSL 1.1 crypto (x64)',
-            'libssl-1_1.dll': 'OpenSSL 1.1 SSL',
-            'libssl-1_1-x64.dll': 'OpenSSL 1.1 SSL (x64)',
-            'libcrypto-3.dll': 'OpenSSL 3.0 crypto',
-            'libcrypto-3-x64.dll': 'OpenSSL 3.0 crypto (x64)',
+        # Check if this module is a commonly abused crypto library (use centralized patterns)
+        if module_name.lower() in self.patterns.malware_common_crypto_dlls:
+            crypto_lib_name = self.patterns.malware_common_crypto_dlls[module_name.lower()]
 
-            # Crypto++ library
-            'cryptopp.dll': 'Crypto++ library',
-            'cryptlib.dll': 'Crypto++ library variant',
-
-            # Botan crypto library
-            'botan.dll': 'Botan crypto library',
-            'botan-2.dll': 'Botan crypto library v2',
-
-            # libsodium (modern crypto library, used by some ransomware)
-            'libsodium.dll': 'libsodium crypto library',
-            'libsodium-23.dll': 'libsodium crypto library',
-
-            # Mbed TLS (formerly PolarSSL)
-            'mbedtls.dll': 'Mbed TLS library',
-            'mbedcrypto.dll': 'Mbed crypto library',
-
-            # LibTomCrypt
-            'libtomcrypt.dll': 'LibTomCrypt library',
-
-            # GnuTLS
-            'libgnutls.dll': 'GnuTLS library',
-            'libgcrypt.dll': 'GnuTLS crypto component',
-
-            # WolfSSL (formerly CyaSSL)
-            'wolfssl.dll': 'WolfSSL library',
-            'cyassl.dll': 'CyaSSL (old WolfSSL)',
-
-            # ChaCha20/Poly1305 implementations
-            'chacha20.dll': 'ChaCha20 cipher',
-            'poly1305.dll': 'Poly1305 MAC',
-        }
-
-        # Check if this module is a commonly abused crypto library
-        if module_name.lower() in malware_common_crypto_dlls:
-            crypto_lib_name = malware_common_crypto_dlls[module_name.lower()]
-
-            # Higher score if unsigned from non-standard location
+            # Higher score if unsigned from the non-standard location
             if not is_signed and not is_system_dir and not is_program_files:
                 crypto_score += 7.0
                 reasons.append(f"unsigned {crypto_lib_name} from non-standard location")
@@ -1498,14 +1603,8 @@ class DetectionEngine(BaseTask, ABC):
                 crypto_score += 5.0
                 reasons.append(f"multiple crypto libraries loaded (stacking detected)")
 
-        # Check for embedded/statically linked crypto indicators
-        crypto_related_patterns = [
-            'aes', 'rsa', 'chacha', 'salsa', 'serpent', 'twofish',
-            'blowfish', 'rc4', 'rc6', 'des', '3des', 'sha256', 'sha512',
-            'x25519', 'ed25519', 'curve25519'
-        ]
-
-        for pattern in crypto_related_patterns:
+        # Check for embedded/statically linked crypto indicators (use centralized patterns)
+        for pattern in self.patterns.crypto_algorithm_patterns:
             if pattern in module_name.lower() and not is_signed:
                 if not is_system_dir and not is_program_files:
                     crypto_score += 4.0
@@ -1560,10 +1659,14 @@ class DetectionEngine(BaseTask, ABC):
             })
 
         # High Severity – Defense Evasion & Stealth
-        if await DetectionEngine._check_process_identity_spoofing(process_node, now):
+        spoofing_result = await DetectionEngine._check_process_identity_spoofing(process_node, now)
+        if spoofing_result['detected']:
+            details = spoofing_result['details']
             self._add_rule_match(process_node, 'process_identity_spoofing', {
-                'process_name': process_node.name,
-                'unusual_path': process_node.path
+                'process_name': details.get('process_name', process_node.name),
+                'actual_path': details.get('actual_path', process_node.path),
+                'expected_paths': details.get('expected_paths', []),
+                'reason': details.get('reason', 'Process identity spoofing detected')
             })
 
         # High Severity – Discovery & Lateral Movement
@@ -1618,9 +1721,14 @@ class DetectionEngine(BaseTask, ABC):
             })
 
         # Medium-High Severity – LOTL & Recon
-        if await self._check_lotl_tool_abuse(process_node, now):
+        lotl_result = await self._check_lotl_tool_abuse(process_node, now)
+        if lotl_result['detected']:
+            details = lotl_result['details']
             self._add_rule_match(process_node, 'lotl_tool_abuse', {
-                'suspicious_command': process_node.command_line,
+                'tool': details.get('tool', 'Unknown'),
+                'suspicious_pattern': details.get('pattern', 'Unknown'),
+                'reason': details.get('reason', 'Suspicious command detected'),
+                'command': details.get('command', process_node.command_line),
                 'system_tool_abuse': True
             })
 
@@ -1656,9 +1764,9 @@ class DetectionEngine(BaseTask, ABC):
     async def _check_rapid_file_encryption(self, process_node: ProcessNode, now: datetime) -> bool:
         """
         Detects rapid file encryption - a critical indicator of ransomware.
-        Looks for: high-speed file writes, high entropy files, diverse extensions.
+        Looks for: high-speed file writes, high-entropy files, diverse extensions.
         """
-        # Check if process has created sufficient high-entropy files
+        # Check if a process has created sufficient high-entropy files
         if process_node.high_entropy_files < self.thresholds.rapid_encryption_file_count:
             return False
 
@@ -1705,7 +1813,7 @@ class DetectionEngine(BaseTask, ABC):
         if process_node.has_shadow_copy_deletion:
             return True
 
-        # Check for vssadmin usage in command line
+        # Check for vssadmin usage in a command line
         if process_node.command_line:
             cmd = process_node.command_line.lower()
             if 'vssadmin' in cmd and 'delete' in cmd:
@@ -1737,37 +1845,80 @@ class DetectionEngine(BaseTask, ABC):
         return False
 
     @staticmethod
-    async def _check_process_identity_spoofing(process_node: ProcessNode, now: datetime) -> bool:
+    async def _check_process_identity_spoofing(process_node: ProcessNode, now: datetime) -> dict:
         """
         Detects malware disguising as legitimate system processes.
         Looks for: mismatched paths, unsigned system process names.
+
+        Returns:
+            dict with 'detected' (bool) and 'details' (dict) containing specific reason
         """
-        # System process names that should only run from System32
-        system_processes = {
-            'svchost.exe': r'c:\windows\system32',
-            'lsass.exe': r'c:\windows\system32',
-            'csrss.exe': r'c:\windows\system32',
-            'winlogon.exe': r'c:\windows\system32',
-            'smss.exe': r'c:\windows\system32',
-            'services.exe': r'c:\windows\system32',
-            'explorer.exe': r'c:\windows',
-        }
+        # Import PATTERNS to use centralized system process paths
+        from backend.core.detection_thresholds import PATTERNS
 
-        process_name_lower = process_node.name.lower()
+        # Use centralized system process legitimate paths
+        system_processes = PATTERNS.system_process_legitimate_paths
+
+        process_name_lower = process_node.name.lower() if process_node.name else ''
+
         if process_name_lower in system_processes:
-            expected_path = system_processes[process_name_lower]
-            if process_node.path and not process_node.path.lower().startswith(expected_path):
-                return True
+            # Get expected paths for this system process
+            allowed_paths = system_processes[process_name_lower]
 
-        # Check for unsigned processes with system-like names
-        if not process_node.is_signed and process_name_lower in system_processes:
-            return True
+            # Check path mismatch (only if we have a path)
+            if process_node.path:
+                # Normalize path separators: convert all forward slashes to backslashes
+                # and then lowercase for case-insensitive comparison
+                process_path_normalized = process_node.path.replace('/', '\\').lower()
 
-        return False
+                # Normalize allowed paths as well (they already use backslashes, but ensure consistency)
+                allowed_paths_normalized = [path.replace('/', '\\') for path in allowed_paths]
+
+                # Check if the process path starts with any of the allowed paths
+                is_legitimate_path = any(
+                    process_path_normalized.startswith(allowed_path)
+                    for allowed_path in allowed_paths_normalized
+                )
+
+                if not is_legitimate_path:
+                    # Running from suspicious location
+                    return {
+                        'detected': True,
+                        'details': {
+                            'process_name': process_node.name,
+                            'actual_path': process_node.path,
+                            'expected_paths': allowed_paths,
+                            'reason': f'System process running from non-standard location (expected: {", ".join(allowed_paths)})'
+                        }
+                    }
+                else:
+                    # Process is in the correct location (System32/SysWOW64)
+                    # Do NOT flag as spoofing even if signature check failed
+                    # Legitimate Windows processes should be trusted when in correct location
+                    return {'detected': False, 'details': {}}
+
+            # If we don't have a path to verify, check signature
+            # Only flag if explicitly unsigned (False), not if unknown (None)
+            if hasattr(process_node, 'is_signed') and process_node.is_signed is False and process_node.path:
+                # Additional check: only flag if not from System32/SysWOW64
+                process_path_lower = process_node.path.lower()
+                if not (process_path_lower.startswith('c:\\windows\\system32') or
+                        process_path_lower.startswith('c:\\windows\\syswow64')):
+                    return {
+                        'detected': True,
+                        'details': {
+                            'process_name': process_node.name,
+                            'actual_path': process_node.path or 'Unknown',
+                            'expected_paths': allowed_paths,  # Include expected paths
+                            'reason': 'System process is not digitally signed and not in System32/SysWOW64 (likely malware disguise)'
+                        }
+                    }
+
+        return {'detected': False, 'details': {}}
 
     async def _check_network_share_enumeration(self, process_node: ProcessNode, now: datetime) -> bool:
         """
-        Detects network share scanning for lateral movement.
+        Detects the network share scanning for lateral movement.
         Looks for: SMB share enumeration, network drive access patterns.
         """
         # Check for network path access patterns
@@ -1775,7 +1926,7 @@ class DetectionEngine(BaseTask, ABC):
         if len(network_paths) > self.thresholds.network_share_access_threshold:
             return True
 
-        # Check command line for net commands
+        # Check the command line for net commands
         if process_node.command_line:
             cmd = process_node.command_line.lower()
             if any(pattern in cmd for pattern in ['net view', 'net use', 'net share']):
@@ -1832,7 +1983,7 @@ class DetectionEngine(BaseTask, ABC):
                 ports_contacted.add(remote_port)
                 connection_timestamps.append(event.metadata.timestamp)
 
-        # Check if multiple ports contacted in short time
+        # Check if multiple ports contacted in a short time
         if len(ports_contacted) > 10 and len(connection_timestamps) > 0:
             time_span = (max(connection_timestamps) - min(connection_timestamps)).total_seconds()
             if time_span < 60:  # 10+ ports in under 60 seconds
@@ -1875,7 +2026,7 @@ class DetectionEngine(BaseTask, ABC):
 
                 if intervals:
                     avg_interval = sum(intervals) / len(intervals)
-                    # If average interval is consistent (between 10s and 300s) = beaconing
+                    # If an average interval is consistent (between 10s and 300s) = beaconing
                     if 10 < avg_interval < 300:
                         return True
 
@@ -1912,8 +2063,11 @@ class DetectionEngine(BaseTask, ABC):
         Detects Tor network usage for anonymized communication.
         Looks for: connections to Tor ports, Tor process execution.
         """
-        # Check for Tor-related ports
-        tor_ports = {9001, 9030, 9040, 9050, 9051, 9150}
+        # Import PATTERNS for static method
+        from backend.core.detection_thresholds import PATTERNS
+
+        # Use centralized Tor ports from PATTERNS
+        tor_ports = PATTERNS.tor_network_ports
 
         for event in process_node.network_operations:
             payload = event.get_payload()
@@ -1964,56 +2118,55 @@ class DetectionEngine(BaseTask, ABC):
 
         return False
 
-    async def _check_lotl_tool_abuse(self, process_node: ProcessNode, now: datetime) -> bool:
+    async def _check_lotl_tool_abuse(self, process_node: ProcessNode, now: datetime) -> dict:
         """
         Detects abuse of Living Off The Land (LOTL) tools.
-        Looks for: suspicious PowerShell, certutil, wmic, rundll32 usage.
+        Looks for: suspicious PowerShell, certutil, wmic, rundll32, bcdedit, bitsadmin, wbadmin, schtasks usage.
+
+        Returns:
+            dict with 'detected' (bool) and 'details' (dict) containing specific pattern info
         """
         lotl_tools = self.patterns.lotl_binaries
 
         if not process_node.name:
-            return False
+            return {'detected': False, 'details': {}}
 
         process_name_lower = process_node.name.lower()
 
-        # Check if process is a LOTL tool
+        # Check if it's a legitimate developer tool - exclude from LOTL detection
+        if process_name_lower in self.patterns.legitimate_developer_tools:
+            return {'detected': False, 'details': {}}
+
+        # Check if a process is a LOTL tool
         if process_name_lower not in lotl_tools:
-            return False
+            return {'detected': False, 'details': {}}
 
         # Check for suspicious command line patterns
         if not process_node.command_line:
-            return False
+            return {'detected': False, 'details': {}}
 
         cmd = process_node.command_line.lower()
+        cmd_truncated = process_node.command_line[:200] if process_node.command_line else ''
 
-        # PowerShell suspicious patterns
-        if 'powershell' in process_name_lower:
-            suspicious_ps_patterns = [
-                '-encodedcommand', '-enc', '-e ',
-                'invoke-expression', 'iex',
-                'downloadstring', 'downloadfile',
-                'bypass', 'hidden', '-w hidden',
-                'frombase64string', 'convert',
-            ]
-            if any(pattern in cmd for pattern in suspicious_ps_patterns):
-                return True
+        # Use centralized LOTL tool patterns from detection_thresholds
+        tool_patterns = self.patterns.lotl_tool_patterns
 
-        # Certutil suspicious usage
-        if 'certutil' in process_name_lower:
-            if any(pattern in cmd for pattern in ['-decode', '-urlcache', '-f', 'http']):
-                return True
+        # Check which tool is being used and scan for its suspicious patterns
+        for tool_name, patterns in tool_patterns.items():
+            if tool_name in process_name_lower:
+                for pattern, description in patterns.items():
+                    if description and pattern in cmd:
+                        return {
+                            'detected': True,
+                            'details': {
+                                'tool': tool_name.capitalize(),
+                                'pattern': pattern,
+                                'reason': description,
+                                'command': cmd_truncated
+                            }
+                        }
 
-        # WMIC suspicious usage
-        if 'wmic' in process_name_lower:
-            if any(pattern in cmd for pattern in ['process call create', 'shadowcopy delete']):
-                return True
-
-        # Rundll32 suspicious usage
-        if 'rundll32' in process_name_lower:
-            if 'javascript:' in cmd or 'http' in cmd:
-                return True
-
-        return False
+        return {'detected': False, 'details': {}}
 
     async def _check_filesystem_recon_activity(self, process_node: ProcessNode, now: datetime) -> bool:
         """
@@ -2044,8 +2197,8 @@ class DetectionEngine(BaseTask, ABC):
         Detects timestamp tampering to hide malicious activity.
         Looks for: SetFileTime API calls, timestomping patterns.
         """
-        # This would require API monitoring which may not be available
-        # For now, check if process modifies files in suspicious ways
+        # This would require API monitoring, which may not be available
+        # For now, check if a process modifies files in suspicious ways
 
         # Check for tools known for timestomping
         if process_node.name and process_node.name.lower() in ['timestomp.exe', 'powershell.exe']:
@@ -2075,11 +2228,11 @@ class DetectionEngine(BaseTask, ABC):
         Detects connections to unknown/low-reputation destinations.
         Looks for: unusual external connections.
         """
-        # Check if process has external connections
+        # Check if a process has external connections
         if len(process_node.external_ips_contacted) == 0:
             return False
 
-        # Check if unsigned process making connections
+        # Check if an unsigned process making connections
         if not process_node.is_signed and len(process_node.external_ips_contacted) > 0:
             return True
 
@@ -2093,6 +2246,367 @@ class DetectionEngine(BaseTask, ABC):
     # ============================================================================
     # HELPER METHODS
     # ============================================================================
+
+    def _propagate_score_to_ancestors(self, process_node: ProcessNode, base_score: float, reason: str, max_depth: int = 3) -> None:
+        """
+        Propagate suspicion score to parent/ancestor processes.
+
+        Ransomware often uses child processes (cmd.exe, powershell.exe, openssl.exe) to perform
+        encryption. The parent process (ransomware launcher) should accumulate suspicion from
+        its children to properly identify the attack orchestrator.
+
+        This function also tracks BEHAVIOR PATTERNS across children. If multiple children
+        exhibit the same suspicious behavior (e.g., all creating encrypted files), the parent
+        gets additional bonus points as this indicates coordinated malicious activity.
+
+        Args:
+            process_node: The child process that triggered the suspicious activity
+            base_score: Base score to add to ancestors (decays with distance)
+            reason: Description of why the score is being propagated (used as behavior category)
+            max_depth: Maximum number of ancestor levels to propagate (default: 3)
+        """
+        # First, ensure the parent chain exists in the process tree
+        # This is critical - if parents aren't in the tree, propagation won't work!
+        if process_node.ppid and process_node.ppid not in self.process_tree.get_all_processes():
+            self.process_tree.add_parent_chain(process_node.ppid, max_depth=5)
+
+        ancestors = self.process_tree.get_ancestors(process_node.pid)
+
+        # Debug logging if no ancestors found
+        if not ancestors and process_node.ppid:
+            LogManager.get().debug(
+                f"No ancestors found for {process_node.name} (PID: {process_node.pid}, PPID: {process_node.ppid}) - "
+                f"Parent may not be in process tree",
+                source=self.task_name
+            )
+            # Try to add parent and get ancestors again
+            self.process_tree.add_parent_chain(process_node.ppid, max_depth=5)
+            ancestors = self.process_tree.get_ancestors(process_node.pid)
+
+        if not ancestors:
+            LogManager.get().trace(
+                f"Still no ancestors for {process_node.name} (PID: {process_node.pid}) after adding parent chain",
+                source=self.task_name
+            )
+            return
+
+        # Log successful ancestor discovery
+        ancestor_info = [(a.name, a.pid) for a in ancestors[:max_depth]]
+        LogManager.get().debug(
+            f"Found {len(ancestors)} ancestors for {process_node.name} (PID: {process_node.pid}): {ancestor_info}",
+            source=self.task_name
+        )
+
+        # Extract behavior category from reason (e.g., "Child created ransomware file" -> "ransomware_file")
+        behavior_category = self._extract_behavior_category(reason)
+
+        # Critical behaviors get higher propagation multiplier
+        critical_behaviors = {
+            'crypto_usage', 'ransomware_extension', 'shadow_copy_deletion',
+            'ransom_note', 'av_tampering', 'data_exfiltration', 'tor_usage'
+        }
+        is_critical = behavior_category in critical_behaviors
+
+        for i, ancestor in enumerate(ancestors[:max_depth]):
+            # Score decays with distance, but critical behaviors decay slower
+            if is_critical:
+                decay_factor = 0.85 ** i  # 85% retention for critical behaviors
+            else:
+                decay_factor = 0.7 ** i   # 70% retention for normal behaviors
+
+            propagated_score = base_score * decay_factor
+
+            if propagated_score < 1.0:
+                break  # Stop if the score becomes negligible
+
+            # Add base propagated score
+            old_score = ancestor.suspicion_score
+            ancestor.suspicion_score += propagated_score
+
+            # HARD CAP: Limit maximum suspicion score
+            if ancestor.suspicion_score > MAX_SUSPICION_SCORE:
+                ancestor.suspicion_score = MAX_SUSPICION_SCORE
+
+            # Log every score propagation for debugging
+            LogManager.get().info(
+                f"Score propagated to {ancestor.name} (PID: {ancestor.pid}): "
+                f"+{propagated_score:.1f} (was {old_score:.1f}, now {ancestor.suspicion_score:.1f}) - {reason[:50]}",
+                source=self.task_name
+            )
+
+            # Skip further processing if already at max score
+            if old_score >= MAX_SUSPICION_SCORE:
+                continue
+
+            # Track this child as suspicious
+            ancestor.suspicious_children_pids.add(process_node.pid)
+            ancestor.suspicious_children_count = len(ancestor.suspicious_children_pids)
+
+            # Track behavior pattern: which children did what
+            if behavior_category not in ancestor.children_behavior_patterns:
+                ancestor.children_behavior_patterns[behavior_category] = {}
+
+            if process_node.pid not in ancestor.children_behavior_patterns[behavior_category]:
+                ancestor.children_behavior_patterns[behavior_category][process_node.pid] = 0
+            ancestor.children_behavior_patterns[behavior_category][process_node.pid] += 1
+
+            # Calculate pattern-based bonuses (higher for critical behaviors)
+            # Skip if already at max score
+            if ancestor.suspicion_score < MAX_SUSPICION_SCORE:
+                pattern_bonus = self._calculate_pattern_bonus(ancestor, behavior_category, process_node.pid, is_critical)
+                if pattern_bonus > 0:
+                    ancestor.suspicion_score += pattern_bonus
+                    # Apply cap after bonus
+                    if ancestor.suspicion_score > MAX_SUSPICION_SCORE:
+                        ancestor.suspicion_score = MAX_SUSPICION_SCORE
+                    LogManager.get().warning(
+                        f"Coordinated attack pattern detected for {ancestor.name} (PID: {ancestor.pid}) - "
+                        f"Behavior: {behavior_category}, Children involved: {len(ancestor.children_behavior_patterns[behavior_category])}, "
+                        f"Pattern bonus: +{pattern_bonus:.1f}",
+                        source=self.task_name
+                    )
+
+            # Log significant propagations
+            if propagated_score >= 5.0:
+                LogManager.get().debug(
+                    f"Propagated {propagated_score:.1f} points to ancestor {ancestor.name} (PID: {ancestor.pid}) - {reason}",
+                    source=self.task_name
+                )
+
+            # Check for multiple suspicious children (general bonus)
+            self._check_multiple_children_bonus(ancestor)
+
+            # NEW: Also propagate a portion of the child's TOTAL suspicion score
+            # This ensures high-scoring children properly elevate their parent
+            self._propagate_child_total_score(ancestor, process_node, i)
+
+            # Update the ancestor's threat level after score change
+            self._update_threat_level(ancestor)
+
+    def _extract_behavior_category(self, reason: str) -> str:
+        """
+        Extract a normalized behavior category from the reason string.
+        This allows grouping similar behaviors for pattern detection.
+        """
+        reason_lower = reason.lower()
+
+        # Map common reasons to behavior categories
+        category_mappings = {
+            'ransomware': 'ransomware_extension',
+            'encrypted': 'encryption',
+            'crypto': 'crypto_usage',
+            'shadow': 'shadow_copy_deletion',
+            'ransom note': 'ransom_note',
+            'high-entropy': 'high_entropy_files',
+            'persistence': 'persistence',
+            'defender': 'av_tampering',
+            'wallpaper': 'wallpaper_change',
+            'port scan': 'port_scanning',
+            'beacon': 'c2_beaconing',
+            'exfiltrat': 'data_exfiltration',
+            'tor': 'tor_usage',
+            'dns tunnel': 'dns_tunneling',
+            'obfuscat': 'obfuscation',
+            'suspicious module': 'suspicious_module',
+            'unsigned': 'unsigned_process',
+            'network': 'suspicious_network',
+        }
+
+        for keyword, category in category_mappings.items():
+            if keyword in reason_lower:
+                return category
+
+        # Default: use first few words as category
+        return reason_lower.replace(' ', '_')[:30]
+
+    def _calculate_pattern_bonus(self, ancestor: ProcessNode, behavior_category: str, child_pid: int, is_critical: bool = False) -> float:
+        """
+        Calculate bonus points when multiple children exhibit the same behavior.
+
+        This is critical for detecting coordinated attacks where the parent spawns
+        multiple children that each do "low score" activities, but together they
+        indicate malicious orchestration.
+
+        Args:
+            ancestor: The parent process receiving the bonus
+            behavior_category: The type of behavior exhibited
+            child_pid: The child process that triggered this
+            is_critical: Whether this is a critical security behavior (higher bonuses)
+        """
+        pattern_data = ancestor.children_behavior_patterns.get(behavior_category, {})
+        unique_children_with_behavior = len(pattern_data)
+
+        # Bonus tiers based on number of unique children with same behavior
+        # Critical behaviors get 1.5x bonus
+        multiplier = 1.5 if is_critical else 1.0
+        bonus = 0.0
+
+        if unique_children_with_behavior == 2:
+            # First pattern match - 2 children doing same thing
+            bonus = 20.0 * multiplier
+        elif unique_children_with_behavior == 3:
+            # 3 children - strong pattern
+            bonus = 30.0 * multiplier
+        elif unique_children_with_behavior == 4:
+            # 4 children - very suspicious
+            bonus = 40.0 * multiplier
+        elif unique_children_with_behavior >= 5:
+            # 5+ children - definitely coordinated attack
+            bonus = (50.0 + (unique_children_with_behavior - 5) * 10.0) * multiplier
+
+        # Cap the bonus at 100 for critical, 75 for normal
+        max_bonus = 100.0 if is_critical else 75.0
+        bonus = min(bonus, max_bonus)
+
+        # Only give bonus once per threshold crossing
+        # Track what bonuses we've already given
+        if not hasattr(ancestor, '_pattern_bonuses_given'):
+            ancestor._pattern_bonuses_given = {}
+
+        bonus_key = f"{behavior_category}_{unique_children_with_behavior}"
+        if bonus_key in ancestor._pattern_bonuses_given:
+            return 0.0  # Already gave this bonus
+
+        if bonus > 0:
+            ancestor._pattern_bonuses_given[bonus_key] = True
+
+        return bonus
+
+    def _propagate_child_total_score(self, ancestor: ProcessNode, child: ProcessNode, depth: int) -> None:
+        """
+        Propagate a portion of the child's TOTAL suspicion score to the parent.
+
+        This ensures that if a child accumulates a high score (e.g., 48 points),
+        the parent also receives a significant portion of that score, not just
+        the individual event scores.
+
+        This is called periodically as child scores accumulate.
+        """
+        # Skip if already at max score
+        if ancestor.suspicion_score >= MAX_SUSPICION_SCORE:
+            return
+
+        # Track which children's scores we've already propagated at which level
+        if not hasattr(ancestor, '_child_score_propagation_levels'):
+            ancestor._child_score_propagation_levels = {}
+
+        child_key = child.pid
+
+        # Define score thresholds that trigger additional propagation
+        thresholds = [20, 30, 40, 50, 75, 100]
+
+        for threshold in thresholds:
+            if child.suspicion_score >= threshold:
+                propagation_key = f"{child_key}_{threshold}"
+
+                if propagation_key not in ancestor._child_score_propagation_levels:
+                    # Calculate how much to propagate based on threshold and depth
+                    # Higher thresholds = more propagation
+                    propagation_percent = {
+                        20: 0.15,   # 15% of child score at 20+ threshold
+                        30: 0.20,   # 20% at 30+
+                        40: 0.25,   # 25% at 40+
+                        50: 0.30,   # 30% at 50+
+                        75: 0.35,   # 35% at 75+
+                        100: 0.40,  # 40% at 100+
+                    }
+
+                    percent = propagation_percent.get(threshold, 0.15)
+                    decay = 0.8 ** depth  # Less decay for total score propagation
+
+                    additional_score = child.suspicion_score * percent * decay
+
+                    if additional_score >= 5.0:  # Only propagate if significant
+                        ancestor.suspicion_score += additional_score
+                        # Apply cap after propagation
+                        if ancestor.suspicion_score > MAX_SUSPICION_SCORE:
+                            ancestor.suspicion_score = MAX_SUSPICION_SCORE
+                        ancestor._child_score_propagation_levels[propagation_key] = True
+
+                        LogManager.get().warning(
+                            f"High-scoring child detected for {ancestor.name} (PID: {ancestor.pid}) - "
+                            f"Child {child.name} (PID: {child.pid}) score: {child.suspicion_score:.1f}, "
+                            f"Additional propagation: +{additional_score:.1f}",
+                            source=self.task_name
+                        )
+
+    def _check_multiple_children_bonus(self, ancestor: ProcessNode) -> None:
+        """
+        Give bonus for having multiple unique suspicious children,
+        regardless of behavior type.
+        """
+        # Skip if already at max score
+        if ancestor.suspicion_score >= MAX_SUSPICION_SCORE:
+            return
+
+        if not hasattr(ancestor, '_children_count_bonuses_given'):
+            ancestor._children_count_bonuses_given = set()
+
+        unique_children = ancestor.suspicious_children_count
+
+        # Bonus tiers for total unique suspicious children
+        bonuses = {
+            3: 10.0,   # 3 suspicious children
+            5: 15.0,   # 5 suspicious children
+            10: 25.0,  # 10 suspicious children
+            20: 40.0,  # 20 suspicious children
+        }
+
+        for threshold, bonus in bonuses.items():
+            if unique_children >= threshold and threshold not in ancestor._children_count_bonuses_given:
+                ancestor.suspicion_score += bonus
+                # Apply cap after bonus
+                if ancestor.suspicion_score > MAX_SUSPICION_SCORE:
+                    ancestor.suspicion_score = MAX_SUSPICION_SCORE
+                ancestor._children_count_bonuses_given.add(threshold)
+                LogManager.get().warning(
+                    f"Multiple suspicious children for {ancestor.name} (PID: {ancestor.pid}) - "
+                    f"Unique suspicious children: {unique_children}, Bonus: +{bonus:.1f}",
+                    source=self.task_name
+                )
+
+
+    def _update_threat_level(self, process_node: ProcessNode) -> None:
+        """
+        Update threat level based on the current suspicion score.
+        This is called after score propagation to ensure parent processes
+        have their threat level updated even when they didn't directly trigger events.
+        Also schedules alert generation if the threat level becomes significant.
+        """
+        old_threat_level = process_node.threat_level
+
+        if process_node.suspicion_score >= self.thresholds.threat_critical_threshold:
+            process_node.threat_level = "Critical"
+        elif process_node.suspicion_score >= self.thresholds.threat_high_threshold:
+            process_node.threat_level = "High"
+        elif process_node.suspicion_score >= self.thresholds.threat_medium_threshold:
+            process_node.threat_level = "Medium"
+        else:
+            process_node.threat_level = "Low"
+
+        # Check if the threat level changed (escalated)
+        threat_escalated = self._has_threat_escalated(old_threat_level, process_node.threat_level)
+
+        # Log if threat level changed
+        if threat_escalated:
+            LogManager.get().warning(
+                f"Threat level escalated: {process_node.name} (PID: {process_node.pid}) "
+                f"{old_threat_level} -> {process_node.threat_level} (Score: {process_node.suspicion_score:.1f})",
+                source=self.task_name
+            )
+
+            # Generate alert for a parent process if threat level is significant
+            # Use asyncio.create_task to schedule the async alert generation
+            if process_node.threat_level in ["Critical", "High", "Medium"]:
+                try:
+                    loop = asyncio.get_event_loop()
+                    if loop.is_running():
+                        asyncio.create_task(self._generate_alert(process_node, escalated=True))
+                    else:
+                        loop.run_until_complete(self._generate_alert(process_node, escalated=True))
+                except RuntimeError:
+                    # No event loop running, create a new one
+                    asyncio.run(self._generate_alert(process_node, escalated=True))
 
     @staticmethod
     def _calculate_file_write_rate(process_node: ProcessNode) -> float:
@@ -2109,12 +2623,20 @@ class DetectionEngine(BaseTask, ABC):
         return len(timestamps) / time_span
 
     def _add_rule_match(self, process_node: ProcessNode, rule_key: str, details: Dict) -> None:
-        """Add a rule match to process node"""
+        """Add a rule match to the process node"""
         if rule_key not in self._rules:
             LogManager.get().warning(f"Unknown rule key: {rule_key}", source=self.task_name)
             return
 
         rule = self._rules[rule_key]
+
+        # Check if this rule has already been matched for this process
+        for existing_match in process_node.matched_rules:
+            if existing_match.rule.rule_id == rule.rule_id:
+                # Rule already matched, just update the details and timestamp
+                existing_match.details = details
+                existing_match.timestamp = datetime.now()
+                return
 
         # Create rule match
         match = RuleMatch(
@@ -2127,7 +2649,7 @@ class DetectionEngine(BaseTask, ABC):
         process_node.matched_rules.append(match)
 
         LogManager.get().warning(
-            f"Detection rule triggered: {rule.rule_name} for {process_node.name} (PID: {process_node.pid})",
+            f"Detection rule triggered: {rule.rule_name} for {process_node.name} (PID: {process_node.pid}) details: {details}",
             source=self.task_name
         )
 
@@ -2137,7 +2659,7 @@ class DetectionEngine(BaseTask, ABC):
 
     async def _evaluate_and_alert(self, process_node: ProcessNode) -> None:
         """
-        Evaluate process threat level and generate alerts if necessary.
+        Evaluate the process threat level and generate alerts if necessary.
         Updates threat level based on suspicion score and matched rules.
         """
         # Calculate threat level based on suspicion score
@@ -2152,11 +2674,12 @@ class DetectionEngine(BaseTask, ABC):
         else:
             process_node.threat_level = "Low"
 
-        # Check if threat level has escalated
+        # Check if the threat level has escalated
         threat_escalated = DetectionEngine._has_threat_escalated(old_threat_level, process_node.threat_level)
 
-        # Generate alert if threat level is significant or has escalated
-        if process_node.threat_level in ["Critical", "High"] or threat_escalated:
+        # Generate alert if the threat level is significant or has escalated
+        # Include Medium level for early warning (ransomware often starts with medium indicators)
+        if process_node.threat_level in ["Critical", "High", "Medium"] or threat_escalated:
             await self._generate_alert(process_node, threat_escalated)
 
     @staticmethod
@@ -2170,8 +2693,53 @@ class DetectionEngine(BaseTask, ABC):
         except ValueError:
             return False
 
+    def _should_skip_alert_due_to_parent(self, process_node: ProcessNode) -> bool:
+        """
+        Check if any ancestor process already has an alert with higher or equal threat level.
+        Returns True if the alert should be skipped.
+        """
+        threat_levels = ["Low", "Medium", "High", "Critical"]
+
+        try:
+            current_threat_index = threat_levels.index(process_node.threat_level)
+        except ValueError:
+            current_threat_index = 0
+
+        # Get all ancestor processes
+        ancestors = self.process_tree.get_ancestors(process_node.pid)
+
+        for ancestor in ancestors:
+            # Check if ancestor has an alert generated
+            if ancestor.alert_generated and ancestor.alert_threat_level:
+                try:
+                    ancestor_threat_index = threat_levels.index(ancestor.alert_threat_level)
+
+                    # Skip if ancestor has higher or equal threat level
+                    if ancestor_threat_index >= current_threat_index:
+                        LogManager.get().info(
+                            f"Parent process {ancestor.name} (PID: {ancestor.pid}) already has "
+                            f"{ancestor.alert_threat_level} alert. Skipping {process_node.threat_level} alert "
+                            f"for child {process_node.name} (PID: {process_node.pid})",
+                            source=self.task_name
+                        )
+                        return True
+                except ValueError:
+                    continue
+
+        return False
+
     async def _generate_alert(self, process_node: ProcessNode, escalated: bool = False) -> None:
-        """Generate and publish alert event for suspicious process"""
+        """Generate and publish alert event for a suspicious process"""
+
+        # Check if any ancestor process already has an alert with a higher or equal threat level
+        if self._should_skip_alert_due_to_parent(process_node):
+            LogManager.get().debug(
+                f"Skipping alert for {process_node.name} (PID: {process_node.pid}) - "
+                f"parent process already has alert with higher/equal threat level",
+                source=self.task_name
+            )
+            return
+
         # Build alert details
         alert_details = {
             "process_id": process_node.pid,
@@ -2271,7 +2839,7 @@ class DetectionEngine(BaseTask, ABC):
         # Sort events by timestamp (newest first)
         related_events.sort(key=lambda x: x["timestamp"], reverse=True)
 
-        # Create alert event with correct parameters
+        # Create an alert event with correct parameters
         alert_event = create_alert_event(
             alert_id=f"ALERT-{process_node.pid}-{datetime.now().timestamp()}",
             severity=process_node.threat_level,
@@ -2287,6 +2855,10 @@ class DetectionEngine(BaseTask, ABC):
         # Publish alert to ALERT channel
         await self._broker.publish(Channel.ALERT, alert_event)
 
+        # Mark that alert was generated for this process
+        process_node.alert_generated = True
+        process_node.alert_threat_level = process_node.threat_level
+
         LogManager.get().warning(
             f"Alert generated for {process_node.name} (PID: {process_node.pid}) - "
             f"Threat Level: {process_node.threat_level}, Score: {process_node.suspicion_score:.2f}, "
@@ -2297,7 +2869,7 @@ class DetectionEngine(BaseTask, ABC):
     @staticmethod
     def _is_obfuscated_command_line(command_line: str) -> bool:
         """
-        Detect if command line contains obfuscation patterns.
+        Detect if the command line contains obfuscation patterns.
         Common in malware to evade detection.
         """
         if not command_line:
@@ -2361,7 +2933,7 @@ class DetectionEngine(BaseTask, ABC):
                 LogManager.get().error(f"Error printing tree stats: {e}", source=self.task_name)
 
     async def _cleanup_impl(self) -> None:
-        """Cleanup when detection engine stops"""
+        """Cleanup when the detection engine stops"""
         LogManager.get().info("Detection Engine stopping...", source=self.task_name)
 
         # Cancel periodic tasks

@@ -11,11 +11,12 @@ import os
 # import platform  # Will be used when uncommenting network isolation logic
 # import subprocess  # Will be used when uncommenting network/system commands
 from pathlib import Path
-from typing import List, Optional, Set
+from typing import List, Optional
 from datetime import datetime
 
 import psutil
 
+from backend.core.redis_state_manager import RedisStateManager
 from backend.utils.logging import LogManager
 from backend.core.process_whitelist import ProcessWhitelist
 
@@ -126,6 +127,109 @@ class QuarantineManager:
         except Exception as e:
             LogManager.get().error(f"Restore operation failed: {e}", source="QuarantineManager")
             return False
+
+    def quarantine_process(
+        self,
+        pid: Optional[int] = None,
+        path: Optional[str] = None,
+        process_name: Optional[str] = None
+    ) -> tuple[dict, int]:
+        """
+        High-level quarantine workflow for a process by PID and/or executable path.
+
+        This method encapsulates all logic needed by the API route:
+        - Resolve process metadata (name, path) using psutil when PID is provided
+        - Best-effort suspends the process to limit harm
+        - Quarantine the executable file (test mode unless quarantine_file is enabled)
+        - Best-effort terminates the process (force kill)
+        - Dismiss future events for the pid/path
+
+        Returns:
+            (result_dict, http_status_code)
+        """
+        try:
+            resolved_pid: Optional[int] = None
+            resolved_path: Optional[str] = path
+            resolved_name: Optional[str] = process_name
+
+            # Normalize PID
+            if pid is not None:
+                try:
+                    resolved_pid = int(pid)
+                except Exception:
+                    return ({"success": False, "error": "Invalid pid provided"}, 400)
+
+            # Try to resolve missing metadata via psutil when PID is known
+            if resolved_pid is not None:
+                try:
+                    proc = psutil.Process(resolved_pid)
+                    if not resolved_name:
+                        resolved_name = proc.name()
+                    if not resolved_path:
+                        resolved_path = proc.exe()
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    LogManager.get().trace(
+                        f"Process {resolved_pid} not accessible during quarantine",
+                        source="QuarantineManager"
+                    )
+
+            # Require an executable path to quarantine
+            if not resolved_path:
+                return {"success": False, "error": "Executable path is required (provide path or a live pid)"}, 400
+
+            mitigator = ProcessMitigator()
+
+            # Best-effort suspends first
+            suspended = False
+            if resolved_pid is not None:
+                try:
+                    suspended = mitigator.suspend_process(resolved_pid)
+                except Exception as e:
+                    LogManager.get().trace(
+                        f"Suspend failed for PID {resolved_pid}: {e}",
+                        source="QuarantineManager"
+                    )
+
+            # Quarantine the executable file
+            quarantined = self.quarantine_file(resolved_path, resolved_pid or 0, "Quarantine malicious executable")
+
+            # Dismiss future events for this pid/path
+            try:
+                if resolved_pid is not None:
+                    RedisStateManager.get().add_to_set("dismissed:pids", int(resolved_pid), channel="dismissed")
+                if resolved_path:
+                    normalized_path = str(resolved_path).lower()
+                    RedisStateManager.get().add_to_set("dismissed:paths", normalized_path, channel="dismissed")
+
+                dismissed_snapshot = {
+                    "pids": list(RedisStateManager.get().get_set("dismissed:pids")),
+                    "paths": list(RedisStateManager.get().get_set("dismissed:paths"))
+                }
+            except Exception as e:
+                LogManager.get().error(f"Failed to dismiss process: {e}", source="QuarantineManager")
+                dismissed_snapshot = {"pids": [], "paths": []}
+
+            result = {
+                "success": suspended and quarantined,
+                "pid": resolved_pid,
+                "process_name": resolved_name,
+                "path": resolved_path,
+                "suspended": bool(suspended),
+                "quarantined": bool(quarantined),
+                "dismissed_snapshot": dismissed_snapshot,
+            }
+
+            LogManager.get().warning(
+                f"Quarantine executed for PID={resolved_pid}, path={resolved_path}: "
+                f"suspended={result['suspended']}, quarantined={result['quarantined']}",
+                source="QuarantineManager"
+            )
+
+            return result, 200
+
+        except Exception as e:
+            LogManager.get().exception(f"Quarantine process workflow failed: {e}", source="QuarantineManager")
+            return {"success": False, "error": str(e)}, 500
 
 
 class ProcessMitigator:

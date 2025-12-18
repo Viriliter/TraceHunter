@@ -139,6 +139,13 @@ class TestMonitor(BaseMonitor):
         self.scenario_start_time = None
         self.next_pid = 1000  # Start PID counter for unique PIDs
         self.used_pids = set()  # Track used PIDs to avoid collisions
+        # Persistent attack simulation state
+        # Example: {
+        #   'pid': 1234, 'name': 'ransomware.exe', 'path': 'C:\\Users\\Public\\Downloads\\ransomware.exe',
+        #   'started': datetime, 'next_action_at': datetime,
+        #   'beacon_interval_sec': (min,max)
+        # }
+        self._persistent_attacker: Dict[str, Any] | None = None
 
     async def _run_impl(self):
         """Main monitor loop - generates realistic test events"""
@@ -152,6 +159,9 @@ class TestMonitor(BaseMonitor):
             await self._generate_baseline_activity()
 
             while self.should_continue():
+                # Occasionally create a persistent attacker if not present
+                await self._maybe_start_persistent_attack()
+
                 # Random event generation with weighted probabilities
                 event_type = random.choices(
                     ["filesystem", "process", "registry", "io", "network", "scenario"],
@@ -172,6 +182,9 @@ class TestMonitor(BaseMonitor):
                 elif event_type == "scenario":
                     await self._generate_attack_scenario()
 
+                # If a persistent attacker exists, let it perform a step
+                await self._persistent_attack_tick()
+
                 # Variable delay between events (0.5 to 3 seconds)
                 await self.sleep(random.uniform(0.5, 3.0))
 
@@ -184,6 +197,157 @@ class TestMonitor(BaseMonitor):
     async def cleanup(self) -> None:
         self.active_processes.clear()
         self.created_files.clear()
+
+    # ---------------------------------------------------------------------
+    # Persistent attack simulation
+    # ---------------------------------------------------------------------
+    async def _maybe_start_persistent_attack(self):
+        """Randomly start a persistent malicious process that keeps repeating behaviors.
+
+        The attacker establishes persistence (e.g., Run key) and then repeatedly
+        performs similar malicious activities over time with non-uniform intervals.
+        """
+        if self._persistent_attacker is not None:
+            return
+
+        # ~10% chance to initialize a persistent attacker on any iteration in early runtime
+        if random.random() < 0.10:
+            proc_name, proc_path = random.choice(self.SUSPICIOUS_PROCESSES)
+            # Create a stable PID for this attacker
+            pid = self._get_or_create_process(proc_name, proc_path, is_malicious=True)
+
+            # Publish process creation with malicious-looking command line
+            try:
+                await self._publish_process_creation(
+                    pid,
+                    proc_name,
+                    proc_path,
+                    parent_pid=random.randint(300, 800),
+                    command_line=f'"{proc_path}" -encrypt -shadowcopy-delete -run'
+                )
+            except Exception:
+                pass
+
+            # Establish persistence via Run key
+            try:
+                run_key = r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
+                value_name = random.choice(["Updater", "WindowsSecurity", "OneDrive", "Persistence"])
+                await self._publish_registry_event(
+                    pid,
+                    proc_name,
+                    proc_path,
+                    registry_key=run_key,
+                    event_type="SetValue",
+                    value_name=value_name,
+                    value_data=f'"{proc_path}" --autorun'
+                )
+            except Exception:
+                pass
+
+            # Load a crypto DLL to hint encryption capability
+            try:
+                dll = random.choice(self.CRYPTO_DLLS)
+                await self._publish_module_load(pid, proc_name, proc_path, dll)
+            except Exception:
+                pass
+
+            # Schedule first action soon with jitter
+            now = datetime.now()
+            # Next action between 2 and 8 seconds
+            jitter_sec = random.uniform(2.0, 8.0)
+            self._persistent_attacker = {
+                "pid": pid,
+                "name": proc_name,
+                "path": proc_path,
+                "started": now,
+                "next_action_at": now.timestamp() + jitter_sec,
+                # beacon/attack interval range in seconds
+                "interval_range": (3.0, 15.0)
+            }
+
+            LogManager.get().info(
+                f"Persistent attacker spawned: {proc_name} (PID: {pid}) with autorun persistence",
+                source=self.task_name
+            )
+
+    async def _persistent_attack_tick(self):
+        """If a persistent attacker exists and its timer elapsed, perform a behavior and reschedule."""
+        if not self._persistent_attacker:
+            return
+
+        now_ts = datetime.now().timestamp()
+        if now_ts < float(self._persistent_attacker.get("next_action_at", now_ts + 1)):
+            return
+
+        pid = self._persistent_attacker["pid"]
+        name = self._persistent_attacker["name"]
+        path = self._persistent_attacker["path"]
+
+        # Choose a repeated behavior pattern (weighted): encrypt files, beacon, touch registry
+        action = random.choices(
+            ["encrypt_burst", "network_beacon", "persistence_retouch", "file_delete_burst"],
+            weights=[50, 25, 15, 10],
+            k=1
+        )[0]
+
+        try:
+            if action == "encrypt_burst":
+                # Encrypt 1-3 files using same pattern each time
+                for _ in range(random.randint(1, 3)):
+                    base_path = random.choice(self.DOCUMENT_PATHS)
+                    original_name = f"document_{random.randint(1, 999)}"
+                    original_ext = random.choice(self.DOCUMENT_EXTENSIONS)
+                    encrypted_ext = random.choice(self.RANSOMWARE_EXTENSIONS)
+                    file_path = f"{base_path}\\{original_name}{original_ext}{encrypted_ext}"
+                    entropy = random.uniform(7.3, 7.95)
+                    file_size = random.randint(20000, 2000000)
+                    await self._publish_file_creation(pid, name, path, file_path, entropy, file_size)
+
+            elif action == "network_beacon":
+                # Repeated, non-uniform beaconing to suspicious IPs/ports
+                ip = random.choice(self.SUSPICIOUS_IPS)
+                port = random.choice([80, 443, 8080, 9001, 1337])
+                await self._publish_network_event(
+                    pid,
+                    name,
+                    path,
+                    ip,
+                    port,
+                    bytes_sent=random.randint(100, 2000)
+                )
+
+            elif action == "persistence_retouch":
+                # Re-write its Run key value to simulate re-establishing persistence
+                run_key = r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
+                value_name = random.choice(["Updater", "WindowsSecurity", "OneDrive", "Persistence"])
+                await self._publish_registry_event(
+                    pid,
+                    name,
+                    path,
+                    registry_key=run_key,
+                    event_type="SetValue",
+                    value_name=value_name,
+                    value_data=f'"{path}" --autorun'
+                )
+
+            elif action == "file_delete_burst":
+                # Clean up traces by deleting some files it created previously or random
+                for _ in range(random.randint(1, 2)):
+                    base_path = random.choice(self.DOCUMENT_PATHS)
+                    file_name = f"document_{random.randint(1, 999)}"
+                    file_ext = random.choice(self.DOCUMENT_EXTENSIONS + self.RANSOMWARE_EXTENSIONS)
+                    file_path = f"{base_path}\\{file_name}{file_ext}"
+                    await self._publish_file_deletion(pid, name, path, file_path)
+        except Exception as e:
+            LogManager.get().debug(f"Persistent attacker action error: {e}", source=self.task_name)
+
+        # Reschedule next action using a non-uniform interval (jittered)
+        lo, hi = self._persistent_attacker.get("interval_range", (4.0, 18.0))
+        next_in = random.uniform(lo, hi)
+        # Occasionally perform longer sleeps to emulate non-uniform bursts
+        if random.random() < 0.15:
+            next_in += random.uniform(5.0, 20.0)
+        self._persistent_attacker["next_action_at"] = datetime.now().timestamp() + next_in
 
     async def _generate_baseline_activity(self):
         """Generate initial legitimate process activity"""

@@ -7,19 +7,19 @@ from flask import Flask
 from flask_socketio import SocketIO
 from flask_cors import CORS
 
-from backend.controller.alert_handler import AlertHandler
-from backend.utils import performance_tracker
-from backend.utils.logging import LogManager, ConsoleHandler, FileHandler, RotatingFileHandler, LogLevel
-from backend.core.configuration_manager import ConfigurationManager
 from backend.version import __version__, __author__, __project_name__
 
+from backend.core.configuration_manager import ConfigurationManager
 from backend.core.session_manager import SessionManager
 from backend.core.task_manager import TaskManager
 from backend.core.message_broker import MessageBroker
+from backend.core.redis_state_manager import RedisStateManager
 from backend.core.system_indexer import SystemIndexer
+from backend.core.notification_handler import NotificationHandler
 
 from backend.controller.monitor_handler import MonitorHandler
 from backend.controller.detection_engine import DetectionEngine
+from backend.controller.alert_handler import AlertHandler
 
 from backend.monitors.filesystem_monitor import FilesystemMonitor
 from backend.monitors.io_monitor import IOMonitor
@@ -28,15 +28,22 @@ from backend.monitors.performance_monitor import PerformanceMonitor
 from backend.monitors.process_monitor import ProcessMonitor
 from backend.monitors.registery_monitor import RegistryMonitor
 
-from backend.routes import register_routes
+from backend.routes import register_routes, register_websockets
+
 from backend.executor.executor import Executor
+
+from backend.utils import performance_tracker
 from backend.utils.performance_tracker import performance_monitor, PerformanceTracker
+from backend.utils.logging import LogManager, ConsoleHandler, FileHandler, RotatingFileHandler, LogLevel
 
 # Load configuration
 CONFIG = ConfigurationManager()
 
-# Create global log manager
+# Create a global log manager
 LOG_MANAGER = LogManager()
+
+# Initialize Redis State Manager with configuration
+STATE_MANAGER = RedisStateManager()
 
 # Global references - use configuration for Redis settings
 BROKER = MessageBroker(host=ConfigurationManager.get().get_redis_host(), port=ConfigurationManager.get().get_redis_port())
@@ -45,6 +52,7 @@ SESSION_MANAGER = SessionManager()
 TASK_MANAGER = TaskManager()
 SOCKETIO = None
 SYSTEM_INDEXER = SystemIndexer()
+NOTIFICATION_HANDLER = None
 
 IS_SHUTDOWN_INITIATED = False
 
@@ -200,7 +208,7 @@ def shutdown(signum=None, frame=None):
     except Exception as e:
         LogManager.get().error(f"Error closing message broker: {type(e).__name__}: {str(e)}", source="SYSTEM")
 
-    # Print performance report before exiting
+    # Print the performance report before exiting
     if performance_tracker.PERFORMANCE_TRACKING_ENABLED:
         try:
             LogManager.get().info("Generating performance metrics report...", source="SYSTEM")
@@ -356,8 +364,10 @@ def create_app():
                 source="INIT"
             )
 
-    # Import routes
-    register_routes(app, BROKER, SOCKETIO)
+    # Create and register NotificationHandler
+    NOTIFICATION_SERVICE = NotificationHandler(BROKER, SOCKETIO)
+    register_websockets(SOCKETIO, NOTIFICATION_SERVICE)
+    register_routes(app)
 
     LogManager.get().info(
         f"Backend initialized and service executor is running. (Session ID: {SessionManager.get().get_session_id()})",
