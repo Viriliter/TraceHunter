@@ -1,33 +1,33 @@
 # Core Web Framework
-Flask>=3.1.0
-flask-socketio>=5.5.0
-flask-cors>=6.0.0
+Flask==3.1.0
+flask-socketio==5.5.0
+flask-cors==6.0.0
 
 # Database & Message Broker
-redis>=5.0.0
+redis==5.0.0
 
 # System Monitoring & Event Tracing
-watchdog>=4.0.0
-psutil>=7.1.0
-pywintrace>=0.3.0
+watchdog==4.0.0
+psutil==7.1.0
+pywintrace>=0.2.0
 
 # Web Communication
-python-socketio>=5.14.0
-requests>=2.32.0
+python-socketio==5.14.0
+requests==2.32.0
 
 # Configuration & Utilities
-PyYAML>=6.0.0
-colorama>=0.4.6
+pyyaml==6.0.3
+colorama==0.4.6
 
 # Async Support
-asyncio>=4.0.0
+asyncio==4.0.0
 
 # Build & Testing
-setuptools>=80.9.0
-pytest>=8.3.4
-pytest-cov>=6.0.0
-pytest-html>=4.1.1
-pytest-xdist>=3.6.1
-pytest-timeout>=2.3.1
-pytest-mock>=3.14.0
-coverage>=7.6.9
+setuptools==80.9.0
+pytest==8.3.4
+pytest-cov==6.0.0
+pytest-html==4.1.1
+pytest-xdist==3.6.1
+pytest-timeout==2.3.1
+pytest-mock==3.14.0
+coverage==7.6.9

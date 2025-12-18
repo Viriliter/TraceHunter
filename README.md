@@ -57,8 +57,10 @@ cd RansomwareDetector
 ### 2. Set Up Project dependencies
 
 #### Option A: Automated Installation (Recommended)
+Note: For sysmon installation, you need to run the command prompt as Administrator or you can manually install sysmon 
+later.
 ```cmd
-scripts\install_all.bat
+.\scripts\install_all.bat
 ```
 This will:
 - Install Python dependencies
@@ -136,7 +138,7 @@ functionality.
 
 ### Start All Servers (Recommended)
 ```cmd
-scripts\start_servers.bat
+.\scripts\start_servers.bat
 ```
 This will:
 - Check if Redis is running
