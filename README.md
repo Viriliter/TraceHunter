@@ -50,8 +50,8 @@ The following Python packages lists some of the main dependencies used in the ba
 
 ### 1. Clone the Repository
 ```bash
-git clone https://github.com/Viriliter/RansomwareDetector.git
-cd RansomwareDetector
+git clone https://github.com/Viriliter/TraceHunter.git
+cd TraceHunter
 ```
 
 ### 2. Set Up Project dependencies
