@@ -84,7 +84,7 @@ def test_add_process_with_hash():
     print(f"\n✅ SHA256 hash verification successful!")
 
     # Check if config file was saved
-    config_path = Path("config.yaml")
+    config_path = ConfigurationManager.CONFIG_PATH
     if not config_path.exists():
         print(f"\n❌ ERROR: config.yaml not found!")
         return False

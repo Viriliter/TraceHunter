@@ -2,11 +2,14 @@
 Pytest configuration and shared fixtures for all tests
 This file is automatically loaded by pytest and provides common fixtures
 """
+import atexit
+import shutil
 import sys
 import os
 import json
 import tempfile
 import pytest
+import yaml
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from datetime import datetime
@@ -14,6 +17,37 @@ from datetime import datetime
 # Add project root to path
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
+
+
+def _use_temporary_config():
+    """
+    Give this test process its own config file, so tests never read or write the real config.yaml.
+
+    Runs at import time because importing backend loads the configuration immediately. Each
+    pytest-xdist worker is a separate process and gets its own file.
+    """
+    config = yaml.safe_load((project_root / "default-config.yaml").read_text(encoding="utf-8"))
+
+    # Keep monitors and indexing off, and stay away from a running Redis
+    config["system_indexer"]["enabled"] = False
+    for task in config["tasks"].values():
+        task["enabled"] = False
+    config["network"]["redis"].update(host="127.0.0.1", port=1)
+
+    # Workers put theirs inside the main process's folder, which removes everything at the end.
+    # They can't clean up themselves: pytest-xdist may kill them before atexit runs.
+    main_config = os.environ.get("RANSOMWARE_DETECTOR_CONFIG")
+    if "PYTEST_XDIST_WORKER" in os.environ and main_config:
+        config_dir = Path(tempfile.mkdtemp(dir=Path(main_config).parent))
+    else:
+        config_dir = Path(tempfile.mkdtemp(prefix="ransomware-detector-tests-"))
+        atexit.register(shutil.rmtree, config_dir, ignore_errors=True)
+    config_path = config_dir / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+    os.environ["RANSOMWARE_DETECTOR_CONFIG"] = str(config_path)
+
+
+_use_temporary_config()
 
 
 # ============================================================================
