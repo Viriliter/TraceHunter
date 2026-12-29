@@ -11,6 +11,7 @@ from backend.core.channel import Channel
 from backend.core.event import Event, EventType
 from backend.utils.logging import LogManager
 from backend.core.detection_rules import DetectionRule as DetectionRuleEnum
+from backend.core.detection_thresholds import THRESHOLDS
 from backend.core.process_whitelist import ProcessWhitelist
 
 
@@ -81,6 +82,11 @@ class AlertHandler(BaseTask):
         "Low": 0,
     }
 
+    SEVERITY_ORDER = ["Low", "Medium", "High", "Critical"]
+
+    # Oldest alerts are dropped beyond this; the engine can emit one alert per event
+    MAX_STORED_ALERTS = 500
+
     def __init__(self, broker):
         super().__init__(broker)
 
@@ -103,7 +109,7 @@ class AlertHandler(BaseTask):
         from backend.controller.response_orchestrator import ResponseOrchestrator
         self._orchestrator = ResponseOrchestrator()
 
-        # Listen to ALERT_RAW channel for raw alerts from DetectionEngine
+        # Listen to DETECTION_ENGINE channel for raw alerts from DetectionEngine
         async for event in self._broker.subscribe(Channel.DETECTION_ENGINE, stop_check=self.is_stopped):
             if not self.should_continue():
                 break
@@ -128,19 +134,21 @@ class AlertHandler(BaseTask):
             # Check whitelist
             if self._is_whitelisted(alert_data.process_name, alert_data.process_path):
                 LogManager.get().info(
-                    f"Alert for whitelisted process {alert_data.process_name} - logging only",
+                    f"Alert for whitelisted process {alert_data.process_name} - not escalating",
                     source=self.task_name
                 )
-                # Still store but don't escalate
+                # Store and show it, but don't escalate. It must stay visible: DetectionEngine
+                # suppresses a child's alert once its parent (e.g. explorer.exe) has one.
                 alert_data.description += " [WHITELISTED]"
-                self._alerts[alert_data.alert_id] = alert_data
+                self._store_alert(alert_data)
+                await self._publish_alert_to_frontend(alert_data)
                 return
 
             # Revise alert severity based on scoring
             self._revise_alert_severity(alert_data)
 
             # Store alert
-            self._alerts[alert_data.alert_id] = alert_data
+            self._store_alert(alert_data)
 
             LogManager.get().warning(
                 f"Alert processed: {alert_data.severity} - {alert_data.process_name} "
@@ -160,6 +168,12 @@ class AlertHandler(BaseTask):
                 f"Error processing alert event: {e}",
                 source=self.task_name
             )
+
+    def _store_alert(self, alert: AlertData) -> None:
+        """Store an alert, dropping the oldest ones beyond MAX_STORED_ALERTS"""
+        self._alerts[alert.alert_id] = alert
+        while len(self._alerts) > self.MAX_STORED_ALERTS:
+            self._alerts.pop(next(iter(self._alerts)))
 
     def _extract_alert_data(self, event: Event, payload: Dict) -> AlertData:
         """Extract alert data from event payload"""
@@ -195,13 +209,16 @@ class AlertHandler(BaseTask):
             severity=severity,
             score=score,
             timestamp=datetime.now(),
-            related_events=related_events
+            related_events=related_events,
+            response_plan=payload.get("response_plan")
         )
 
     def _revise_alert_severity(self, alert: AlertData) -> None:
         """
         Revise alert severity based on comprehensive scoring.
         Uses rule weights, confidence levels, and related events to compute final score.
+        Severity is only ever raised: DetectionEngine uses lower score thresholds, so mapping
+        its scores with SEVERITY_THRESHOLDS alone would downgrade real alerts.
         """
         # Start with existing score
         total_score = alert.score
@@ -224,19 +241,22 @@ class AlertHandler(BaseTask):
         if confidence_upper in confidence_scores:
             total_score += confidence_scores[confidence_upper]
 
-        # Analyze related events for additional scoring
+        # Analyze related events for additional scoring. Each indicator counts once per alert,
+        # because DetectionEngine has already scored the individual events.
+        indicator_scores = {}
         for event_data in alert.related_events:
-            activity = event_data.get("activity", "")
+            activity = event_data.get("activity") or ""
 
             # High-risk activities
             if "ShadowCopy" in activity and "Delete" in activity:
-                total_score += 50
+                indicator_scores["shadow_copy_deletion"] = 50
             elif "RansomNote" in activity:
-                total_score += 50
-            elif "Encrypt" in activity or "entropy" in str(event_data).lower():
-                total_score += 25
+                indicator_scores["ransom_note"] = 50
+            elif "Encrypt" in activity or self._has_high_entropy(event_data):
+                indicator_scores["encryption"] = 25
             elif "Registry" in activity and "Write" in activity:
-                total_score += 10
+                indicator_scores["registry_write"] = 10
+        total_score += sum(indicator_scores.values())
 
         # Update score
         old_severity = alert.severity
@@ -245,7 +265,7 @@ class AlertHandler(BaseTask):
         # Map score to severity
         new_severity = self._score_to_severity(total_score)
 
-        if new_severity != old_severity:
+        if self._severity_rank(new_severity) > self._severity_rank(old_severity):
             alert.severity = new_severity
             alert.description += f" [Severity revised: {old_severity} -> {new_severity} by AlertHandler]"
 
@@ -254,6 +274,17 @@ class AlertHandler(BaseTask):
                 f"(Score: {total_score}) for {alert.process_name}",
                 source=self.task_name
             )
+
+    @staticmethod
+    def _has_high_entropy(event_data: Dict) -> bool:
+        """Check for a measured high entropy (monitors report -1 when it was not measured)"""
+        details = event_data.get("details")
+        entropy = details.get("entropy") if isinstance(details, dict) else None
+        return isinstance(entropy, (int, float)) and entropy > THRESHOLDS.high_entropy_threshold
+
+    def _severity_rank(self, severity: str) -> int:
+        """Position of a severity in SEVERITY_ORDER, or -1 if unknown"""
+        return self.SEVERITY_ORDER.index(severity) if severity in self.SEVERITY_ORDER else -1
 
     def _score_to_severity(self, score: int) -> str:
         """Map numeric score to severity level"""
@@ -282,6 +313,11 @@ class AlertHandler(BaseTask):
         try:
             # Get response plan
             response_plan = self._orchestrator.get_response_plan(alert)
+
+            # Without a rule-specific plan, keep the one DetectionEngine suggested
+            if alert.response_plan and response_plan.get("primary_action") == "ALERT_ONLY":
+                return
+
             alert.response_plan = response_plan.get("primary_action")
 
             # Update description with response plan

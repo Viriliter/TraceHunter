@@ -2852,8 +2852,8 @@ class DetectionEngine(BaseTask, ABC):
             response_plan="ISOLATE" if process_node.threat_level == "Critical" else "MONITOR"
         )
 
-        # Publish alert to ALERT channel
-        await self._broker.publish(Channel.ALERT, alert_event)
+        # Publish the raw alert to AlertHandler, which revises it and forwards it to the ALERT channel
+        await self._broker.publish(Channel.DETECTION_ENGINE, alert_event)
 
         # Mark that alert was generated for this process
         process_node.alert_generated = True
