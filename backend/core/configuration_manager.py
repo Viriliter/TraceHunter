@@ -23,7 +23,8 @@ class ConfigurationManager:
     __lock = threading.Lock()
 
     DEFAULT_CONFIG_PATH: Path = Path(os.path.join(CONFIG_DIR, "default-config.yaml"))
-    CONFIG_PATH: Path = Path(os.path.join(CONFIG_DIR, "config.yaml"))
+    # RANSOMWARE_DETECTOR_CONFIG selects another file; the test suite uses it to protect the real one
+    CONFIG_PATH: Path = Path(os.environ.get("RANSOMWARE_DETECTOR_CONFIG") or os.path.join(CONFIG_DIR, "config.yaml"))
 
     def __new__(cls):
         if cls.__instance is None:
