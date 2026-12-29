@@ -164,7 +164,7 @@
             <div class="detail-row">
               <i class="fas fa-certificate"></i>
               <span class="detail-label">Signed:</span>
-              <span class="detail-value">{{ node.process.process_details.is_signed ? 'Yes' : 'No' }}</span>
+              <span class="detail-value">{{ node.process.process_details.is_signed === null ? 'Unknown' : node.process.process_details.is_signed ? 'Yes' : 'No' }}</span>
             </div>
           </div>
 

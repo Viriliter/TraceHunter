@@ -817,6 +817,10 @@ threshold, an alert is generated.
   - UCPS-017: Unsigned Child Process Spawn (45)
   - SEC-018: Suspicious External Connection (40)
 
+**Points added by `DetectionEngine`:** the scores above rate the severity of a rule. What a matched rule adds to the
+process's cumulative score depends on its confidence, once per process: CRITICAL 100, HIGH 50, MEDIUM-HIGH 35, MEDIUM 25,
+LOW 10 (`ConfidenceScoring` in `detection_thresholds.py`). A single weak indicator therefore does not raise an alert.
+
 **Severity Thresholds:**
 - Critical Alert: Cumulative score ≥ 90
 - High Alert: Cumulative score ≥ 70

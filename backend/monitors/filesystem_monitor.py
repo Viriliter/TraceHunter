@@ -2,8 +2,10 @@ import asyncio
 import math
 import os
 import mmap
-from collections import Counter
-from typing import List, Optional, Tuple, Any
+import threading
+import time
+from collections import Counter, OrderedDict
+from typing import Dict, List, Optional, Tuple, Any
 from datetime import datetime
 
 import pywintrace
@@ -43,6 +45,34 @@ class FilesystemMonitor(BaseMonitor):
         '.txt', '.jpg', '.jpeg', '.png', '.gif', '.zip', '.rar'
     }
 
+    # How healthy files of these types start. Most of them are compressed, so their entropy is always
+    # high; only a file that lost its header looks encrypted. (.txt has no header and is always measured.)
+    _ZIP, _OLE, _JPEG = b'PK', b'\xd0\xcf\x11\xe0', b'\xff\xd8\xff'
+    EXPECTED_HEADERS = {
+        '.doc': (_OLE,), '.xls': (_OLE,), '.ppt': (_OLE,),
+        # Password-protected Office files are stored in an OLE container
+        '.docx': (_ZIP, _OLE), '.xlsx': (_ZIP, _OLE), '.pptx': (_ZIP, _OLE),
+        '.pdf': (b'%PDF',), '.jpg': (_JPEG,), '.jpeg': (_JPEG,), '.png': (b'\x89PNG',),
+        '.gif': (b'GIF8',), '.zip': (_ZIP,), '.rar': (b'Rar!',),
+    }
+
+    # Microsoft-Windows-Kernel-File event IDs
+    EVENT_NAME_CREATE = 10
+    EVENT_NAME_DELETE = 11
+    EVENT_CREATE = 12  # A file was opened or created
+    EVENT_WRITE = 16
+    EVENT_RENAME_PATH = 27
+    # Keywords FILENAME (10, 11), CREATE (12), WRITE (16) and RENAME_SETLINK_PATH (27)
+    ETW_KEYWORDS = 0x10 | 0x80 | 0x200 | 0x800
+
+    # A file is reported as modified once, when writing pauses, not once per write
+    MODIFICATION_QUIET_SECONDS = 1.0
+    MODIFICATION_MAX_DELAY_SECONDS = 5.0  # Report files that are written without a pause this often
+    MAX_PENDING_MODIFICATIONS = 2000
+    MAX_TRACKED_HANDLES = 20000
+
+    PROCESS_CACHE_SECONDS = 2.0  # Windows reuses PIDs, so names must be looked up again
+
     # Event sampling rate (process 1 in N events for low-risk operations)
     EVENT_SAMPLING_RATE = 5  # Process every 5th event for creation
     SAMPLING_FLUSH_INTERVAL_SECONDS = 0.1  # Force process all events after this many seconds
@@ -58,7 +88,8 @@ class FilesystemMonitor(BaseMonitor):
         super().__init__(broker)
         self.__etw_job: Optional[pywintrace.ETW] = None
         self.__event_counter = 0
-        self.__process_name_cache = {}  # Cache for process names to avoid repeated lookups
+        # Cache for process names to avoid repeated lookups: pid -> (name, path, lookup time)
+        self.__process_name_cache = {}
         self.__cache_max_size = 500
 
         # Time-based flush for sampling
@@ -75,6 +106,16 @@ class FilesystemMonitor(BaseMonitor):
 
         # Set of PIDs that consistently create short-lived files (safe processes)
         self.__safe_processes = set()
+
+        # The ETW thread fills these and the flush task empties them
+        self.__pending_lock = threading.Lock()
+        # Files created by safe processes, reported unless deleted soon: (file_path, pid) -> (event, timestamp)
+        self.__deferred_creations: Dict[Tuple[str, int], Tuple[dict, float]] = {}
+        # Files being written: (raw_path, pid) -> {"event", "first_write", "last_write", "renamed_to"}
+        self.__pending_modifications: "OrderedDict[Tuple[str, int], dict]" = OrderedDict()
+
+        # Write events carry no path, only handles: FileObject/FileKey -> raw path (ETW thread only)
+        self.__handle_paths: "OrderedDict[str, str]" = OrderedDict()
 
         self.__last_cleanup_time = datetime.now()
 
@@ -141,6 +182,32 @@ class FilesystemMonitor(BaseMonitor):
             return False
         except:
             return False
+
+    @classmethod
+    def _has_expected_header(cls, file_path: str, ext: str) -> bool:
+        """Check if a file still starts the way its type should"""
+        headers = cls.EXPECTED_HEADERS.get(ext)
+        if not headers:
+            return False
+        try:
+            with open(file_path, 'rb') as f:
+                # A PDF header may follow some leading bytes
+                start = f.read(1024 if ext == '.pdf' else 8)
+        except OSError:
+            return False
+        return any(header in start if ext == '.pdf' else start.startswith(header) for header in headers)
+
+    def _measure_entropy(self, file_path: str, activity: str, original_path: Optional[str] = None) -> float:
+        """Entropy of a file, or -1 if it was not measured. original_path is its name before a rename."""
+        type_path = original_path or file_path
+        if not (self._should_calculate_entropy(file_path, activity) or
+                self._should_calculate_entropy(type_path, activity)):
+            return -1
+        if activity == self.ActivityTypes.FILE_MODIFICATION:
+            _, ext = os.path.splitext(type_path.lower())
+            if self._has_expected_header(file_path, ext):
+                return -1
+        return FilesystemMonitor.scan_entropy_mmap(file_path, max_blocks=5)
 
     def _cleanup_old_trackers(self) -> None:
         """Periodically clean up old entries from tracking dictionaries"""
@@ -237,7 +304,7 @@ class FilesystemMonitor(BaseMonitor):
 
                 # Remove from safe list if violations exceed threshold
                 if behavior["violation_count"] >= self.SAFE_PROCESS_VIOLATION_THRESHOLD:
-                    self.__safe_processes.remove(pid)
+                    self.__safe_processes.discard(pid)
                     LogManager.get().debug(
                         f"Process {proc_name} (PID: {pid}) REMOVED from safe list after "
                         f"{behavior['violation_count']} violations",
@@ -270,6 +337,43 @@ class FilesystemMonitor(BaseMonitor):
             source=self.task_name
         )
 
+    def _flush_deferred_creations(self, force: bool = False) -> None:
+        """Report files that safe processes created and did not delete within the short-lived threshold"""
+        now = datetime.now().timestamp()
+        with self.__pending_lock:
+            due = [key for key, (_, created) in self.__deferred_creations.items()
+                   if force or now - created > self.SHORT_LIVED_FILE_THRESHOLD_SECONDS]
+            events = [self.__deferred_creations.pop(key)[0] for key in due]
+
+        for event in events:
+            self._update_process_behavior(event.get("pid"), is_short_lived=False,
+                                          proc_name=event.get("process_name", "Unknown"))
+            self._process_file_event(event, self.ActivityTypes.FILE_CREATION)
+
+    def _flush_modifications(self, force: bool = False) -> None:
+        """Report files that are no longer being written, or have been written for a long time"""
+        now = time.monotonic()
+        with self.__pending_lock:
+            due = [key for key, item in self.__pending_modifications.items()
+                   if force
+                   or now - item["last_write"] >= self.MODIFICATION_QUIET_SECONDS
+                   or now - item["first_write"] >= self.MODIFICATION_MAX_DELAY_SECONDS]
+            items = [self.__pending_modifications.pop(key) for key in due]
+
+        for item in items:
+            self._report_modification(item)
+
+    def _report_modification(self, item: dict) -> None:
+        """Report one modified file, under its new name if it was renamed after it was written"""
+        event = item["event"]
+        original_path = None
+        if item["renamed_to"] and not os.path.exists(event["file_path"]):
+            new_path = self._normalize_path(item["renamed_to"])
+            if os.path.exists(new_path):
+                original_path = event["file_path"]
+                event = {**event, "file_path": new_path}
+        self._process_file_event(event, self.ActivityTypes.FILE_MODIFICATION, original_path)
+
     async def _periodic_flush_task(self) -> None:
         """Background task that periodically flushes pending events"""
         LogManager.get().debug("Periodic flush task started", source=self.task_name)
@@ -282,6 +386,8 @@ class FilesystemMonitor(BaseMonitor):
                 # Flush any pending events
                 if self.__pending_creation_events:
                     self._flush_pending_events()
+                self._flush_deferred_creations()
+                self._flush_modifications()
         except asyncio.CancelledError:
             LogManager.get().debug("Periodic flush task cancelled", source=self.task_name)
             raise
@@ -291,17 +397,29 @@ class FilesystemMonitor(BaseMonitor):
     #@trace_calls(source="FilesystemMonitor")
     def _get_cached_process_info(self, pid: int) -> Tuple[Optional[str], Optional[str]]:
         """Get process name and path from cache or resolve"""
-        if pid in self.__process_name_cache:
-            return self.__process_name_cache[pid]
+        now = time.monotonic()
+        cached = self.__process_name_cache.get(pid)
+        if cached and now - cached[2] < self.PROCESS_CACHE_SECONDS:
+            return cached[0], cached[1]
 
         proc_name = resolve_process_name(pid)
         proc_path = resolve_process_path(pid)
 
+        # The process may have exited before its last events arrive
+        if cached and not proc_path and proc_name in (None, "Unknown"):
+            proc_name, proc_path = cached[0], cached[1]
+
         # Cache the result with size limit
-        if len(self.__process_name_cache) < self.__cache_max_size:
-            self.__process_name_cache[pid] = (proc_name, proc_path)
+        if cached is None and len(self.__process_name_cache) >= self.__cache_max_size:
+            del self.__process_name_cache[next(iter(self.__process_name_cache))]
+        self.__process_name_cache[pid] = (proc_name, proc_path, now)
 
         return proc_name, proc_path
+
+    @staticmethod
+    def _normalize_path(raw_path: str) -> str:
+        """Convert a path from an ETW event to a normal absolute path"""
+        return os.path.abspath(os.path.normpath(nt_to_dos_path(raw_path)))
 
     #@trace_calls(source="FilesystemMonitor")
     #@handle_errors(max_errors=100, log_interval=50, log_first_n=10)
@@ -318,9 +436,7 @@ class FilesystemMonitor(BaseMonitor):
         proc_name, proc_path = self._get_cached_process_info(pid)
 
         # Normalize the file path
-        file_name = nt_to_dos_path(file_name)
-        normal_path = os.path.normpath(file_name)
-        abs_path: str = os.path.abspath(normal_path)
+        abs_path: str = self._normalize_path(file_name)
 
         # Special case for a System process (PID 4). No need to resolve further since it should be filtered out.
         if pid == 4:  # System process
@@ -343,6 +459,21 @@ class FilesystemMonitor(BaseMonitor):
     #@trace_calls(source="FilesystemMonitor")
     #@timed
     def _callback(self, event: Tuple[int, Any]) -> None:
+        _, event_data = event
+        event_id = event_data.get("EventHeader", {}).get("EventDescriptor", {}).get("Id")
+
+        # These are frequent, so they are handled before the process is looked up
+        if event_id in (self.EVENT_NAME_CREATE, self.EVENT_CREATE):
+            self._remember_handle_path(event_data)
+        if event_id == self.EVENT_CREATE:
+            return
+        if event_id == self.EVENT_WRITE:
+            self._handle_file_write(event)
+            return
+        if event_id == self.EVENT_RENAME_PATH:
+            self._handle_file_rename(event_data)
+            return
+
         resolved_event = self.resolve_etw_event(event)
 
         # Early exit if event could not be resolved
@@ -356,27 +487,84 @@ class FilesystemMonitor(BaseMonitor):
         #    return
 
         # Early filtering - skip if in white list directory
-        file_path = resolved_event.get("file_path")
+        if self._is_in_whitelisted_directory(resolved_event.get("file_path")):
+            return
+
+        # Process based on event ID or task name
+        task_name = resolved_event.get("task_name").upper()
+        if event_id == self.EVENT_NAME_CREATE or task_name == "NAMECREATE":
+            # File creation - track for short-lived detection
+            self._handle_file_creation_sampled(resolved_event)
+        elif event_id == self.EVENT_NAME_DELETE or task_name == "NAMEDELETE":
+            # File deletion - check for short-lived patterns
+            self._handle_file_deletion(resolved_event)
+
+    def _is_in_whitelisted_directory(self, file_path: str) -> bool:
+        """Check if a file is in a directory the user excluded from monitoring"""
         for prefix in ConfigurationManager.get().WHITE_LIST_DIRS:
             if file_path.startswith(prefix):
                 LogManager.get().trace(f"Skipped event from whitelisted directory for {file_path}", source=self.task_name)
+                return True
+        return False
+
+    def _remember_handle_path(self, event_data: dict) -> None:
+        """Remember which file a handle belongs to, so write events can be traced back to it"""
+        raw_path = event_data.get("FileName")
+        if not raw_path:
+            return
+        for handle in (event_data.get("FileObject"), event_data.get("FileKey")):
+            if handle:
+                self.__handle_paths[handle] = raw_path
+                self.__handle_paths.move_to_end(handle)
+        while len(self.__handle_paths) > self.MAX_TRACKED_HANDLES:
+            self.__handle_paths.popitem(last=False)
+
+    def _path_of_handle(self, event_data: dict) -> Optional[str]:
+        """Raw path of the file an event refers to, or None if it was opened before monitoring started"""
+        return (self.__handle_paths.get(event_data.get("FileObject"))
+                or self.__handle_paths.get(event_data.get("FileKey")))
+
+    def _handle_file_write(self, event: Tuple[int, Any]) -> None:
+        """Note that a file is being written; _flush_modifications reports it"""
+        event_id, event_data = event
+        raw_path = self._path_of_handle(event_data)
+        pid = event_data.get("EventHeader", {}).get("ProcessId")
+        if raw_path is None or pid == 4:  # The System process writes on behalf of others
+            return
+
+        now = time.monotonic()
+        key = (raw_path, pid)
+        with self.__pending_lock:
+            item = self.__pending_modifications.get(key)
+            if item:
+                item["last_write"] = now
                 return
 
-        # Process based on event ID or task name
-        if ((resolved_event.get("descriptor").get("Id") == 10 or resolved_event.get("task_name").upper() == "NAMECREATE") or
-            (resolved_event.get("descriptor").get("Id") == 11 or resolved_event.get("task_name").upper() == "NAMEDELETE") or
-            (resolved_event.get("descriptor").get("Id") == 12 or resolved_event.get("task_name").upper() == "NAMEMODIFY")):
+        resolved_event = self.resolve_etw_event((event_id, {**event_data, "FileName": raw_path}))
+        if resolved_event is None or self._is_in_whitelisted_directory(resolved_event["file_path"]):
+            return
 
-            # Determine activity type
-            if resolved_event.get("descriptor").get("Id") == 10 or resolved_event.get("task_name").upper() == "NAMECREATE":
-                # File creation - track for short-lived detection
-                self._handle_file_creation_sampled(resolved_event)
-            elif resolved_event.get("descriptor").get("Id") == 11 or resolved_event.get("task_name").upper() == "NAMEDELETE":
-                # File deletion - check for short-lived patterns
-                self._handle_file_deletion(resolved_event)
-            elif resolved_event.get("descriptor").get("Id") == 12 or resolved_event.get("task_name").upper() == "NAMEMODIFY":
-                # File modification - always process (critical for encryption detection)
-                self._process_file_event(resolved_event, self.ActivityTypes.FILE_MODIFICATION)
+        oldest = None
+        with self.__pending_lock:
+            if len(self.__pending_modifications) >= self.MAX_PENDING_MODIFICATIONS:
+                _, oldest = self.__pending_modifications.popitem(last=False)
+            self.__pending_modifications[key] = {
+                "event": resolved_event, "first_write": now, "last_write": now, "renamed_to": None
+            }
+        if oldest:
+            self._report_modification(oldest)
+
+    def _handle_file_rename(self, event_data: dict) -> None:
+        """Follow a rename, so a file that is encrypted and then renamed can still be measured"""
+        raw_path = self._path_of_handle(event_data)
+        new_path = event_data.get("FilePath")
+        if raw_path is None or not new_path:
+            return
+        pid = event_data.get("EventHeader", {}).get("ProcessId")
+        with self.__pending_lock:
+            item = self.__pending_modifications.get((raw_path, pid))
+            if item:
+                item["renamed_to"] = new_path
 
     #@trace_calls(source="FilesystemMonitor")
     def _handle_file_creation_sampled(self, resolved_event: dict) -> None:
@@ -389,27 +577,23 @@ class FilesystemMonitor(BaseMonitor):
         # Periodic cleanup of old tracking data
         self._cleanup_old_trackers()
 
-        # Check if this process is marked as safe (consistently creates short-lived files)
-        if self._is_safe_process(pid):
-            # Still track the creation for deletion matching, but don't process the event
-            file_key = (file_path, pid)
-            self.__file_creation_tracker[file_key] = datetime.now().timestamp()
-            LogManager.get().trace(
-                f"Skipped file creation from safe process {proc_name} (PID: {pid}): {file_path}",
-                source=self.task_name
-            )
-            return  # Skip processing FILE_CREATION event for safe processes
-
         # Track this file creation for short-lived detection
         file_key = (file_path, pid)
-        self.__file_creation_tracker[file_key] = datetime.now().timestamp()
+        created_at = datetime.now().timestamp()
+        self.__file_creation_tracker[file_key] = created_at
 
         # Always process suspicious extensions immediately (even from safe processes)
         if ext in FilesystemMonitor.SUSPICIOUS_EXTENSIONS:
-            self._process_file_event(resolved_event, self.ActivityTypes.FILE_CREATION)
             # Record as violation if from safe process
             if self._is_safe_process(pid):
                 self._update_process_behavior(pid, is_short_lived=False, proc_name=proc_name)
+            self._process_file_event(resolved_event, self.ActivityTypes.FILE_CREATION)
+            return
+
+        # Wait and see if a safe process deletes this file again; _flush_deferred_creations reports it if not
+        if self._is_safe_process(pid):
+            with self.__pending_lock:
+                self.__deferred_creations[file_key] = (resolved_event, created_at)
             return
 
         current_time = datetime.now()
@@ -459,6 +643,9 @@ class FilesystemMonitor(BaseMonitor):
         proc_name = resolved_event.get("process_name", "Unknown")
         file_key = (file_path, pid)
 
+        with self.__pending_lock:
+            deferred = self.__deferred_creations.pop(file_key, None)
+
         # Check if this file was recently created by the SAME process
         if file_key in self.__file_creation_tracker:
             creation_time = self.__file_creation_tracker[file_key]
@@ -480,6 +667,10 @@ class FilesystemMonitor(BaseMonitor):
                 )
                 return
 
+        # The file outlived the threshold, but was deleted before its creation was reported
+        if deferred:
+            self._process_file_event(deferred[0], self.ActivityTypes.FILE_CREATION)
+
         # Process the deletion event normally
         # This includes:
         # 1. Files deleted without recent creation tracking (potential ransomware deleting originals)
@@ -490,14 +681,13 @@ class FilesystemMonitor(BaseMonitor):
 
     #@trace_calls(source="FilesystemMonitor")
     #@timed
-    def _process_file_event(self, resolved_event: dict, activity_name: str) -> None:
+    def _process_file_event(self, resolved_event: dict, activity_name: str,
+                            original_path: Optional[str] = None) -> None:
         """Process a file system event"""
         file_path = resolved_event.get("file_path")
 
         # Calculate entropy only if needed
-        entropy = -1
-        if self._should_calculate_entropy(file_path, activity_name):
-            entropy = FilesystemMonitor.scan_entropy_mmap(file_path, max_blocks=5)
+        entropy = self._measure_entropy(file_path, activity_name, original_path)
 
         # Get file size (light operation)
         file_size = get_file_size(file_path) or -1
@@ -541,7 +731,7 @@ class FilesystemMonitor(BaseMonitor):
 
         providers: List[pywintrace.ProviderInfo]  = []
         try:
-            providers.append(create_provider("Microsoft-Windows-Kernel-File", any_keywords=0x10, level=5))
+            providers.append(create_provider("Microsoft-Windows-Kernel-File", any_keywords=self.ETW_KEYWORDS, level=5))
         except Exception as e:
             LogManager.get().error("Failed to start: Filesystem monitor could not resolve provider.", source=self.task_name)
             LogManager.get().trace(f"{self.task_name} error: {e}", source=self.task_name)
@@ -576,6 +766,8 @@ class FilesystemMonitor(BaseMonitor):
             for pending_event in self.__pending_creation_events:
                 self._process_file_event(pending_event, self.ActivityTypes.FILE_CREATION)
             self.__pending_creation_events.clear()
+        self._flush_deferred_creations(force=True)
+        self._flush_modifications(force=True)
 
         if self.__etw_job is not None:
             try:
@@ -591,3 +783,4 @@ class FilesystemMonitor(BaseMonitor):
         self.__file_creation_tracker.clear()
         self.__process_behavior.clear()
         self.__safe_processes.clear()
+        self.__handle_paths.clear()

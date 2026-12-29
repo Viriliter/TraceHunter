@@ -161,7 +161,8 @@ def create_alert_event(
     involved_process_path: Optional[str] = None,
     related_events: Optional[List[Dict[str, Any]]] = None,
     score: Optional[int] = None,
-    response_plan: Optional[str] = None
+    response_plan: Optional[str] = None,
+    detection_details: Optional[Dict[str, Any]] = None
 ) -> Event:
     """Create an alert event following the specification.
 
@@ -175,6 +176,7 @@ def create_alert_event(
         related_events: Optional list of related events
         score: Optional alert score
         response_plan: Optional response plan action
+        detection_details: Optional reasons for the alert, such as the matched rules
     """
     metadata = Metadata(
         event_type=EventType.ALERT,
@@ -198,6 +200,9 @@ def create_alert_event(
 
     if response_plan:
         payload_data["response_plan"] = response_plan
+
+    if detection_details:
+        payload_data["detection_details"] = detection_details
 
     return Event(metadata, Payload(payload_data))
 

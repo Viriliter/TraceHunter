@@ -236,6 +236,9 @@ export class AlertsComponent implements OnInit, OnDestroy {
             ...s,
             status: res && res[s.key] ? 'ok' : 'fail'
           }));
+          if (!res?.success && res?.message) {
+            this.quarantineError = res.message;
+          }
           this.quarantineBusy = false;
         },
         error: (err) => {

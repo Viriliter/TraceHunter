@@ -27,7 +27,7 @@ interface ProcessNode {
   };
   process_details: {
     command_line: string | null;
-    is_signed: boolean;
+    is_signed: boolean | null; // null: not checked yet
     integrity_level: string | null;
     user: string | null;
   };
