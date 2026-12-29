@@ -3,6 +3,8 @@ Detection Engine - Core component for analyzing events and detecting malicious p
 """
 import asyncio
 import heapq
+import ntpath
+import re
 from abc import ABC
 from collections import defaultdict, deque
 from datetime import datetime, timedelta
@@ -19,8 +21,9 @@ from backend.core.base_task import BaseTask
 from backend.core.channel import Channel
 from backend.core.event import Event, EventType, create_alert_event
 from backend.utils.logging import LogManager
-from backend.utils.utility import resolve_ppid
+from backend.utils.utility import resolve_ppid, resolve_process_start_time
 from backend.core.detection_rules import DetectionRule
+from backend.core.signature_checker import SignatureChecker
 from backend.core.detection_thresholds import (
     THRESHOLDS,
     PATTERNS,
@@ -74,7 +77,8 @@ class ProcessNode:
 
     # Process-specific tracking
     command_line: Optional[str] = None
-    is_signed: bool = False
+    is_signed: Optional[bool] = None  # None until the signature has been checked
+    signature_requested: bool = False
     has_shadow_copy_deletion: bool = False
     has_ransom_note_created: bool = False
     network_uploads_bytes: int = 0
@@ -138,7 +142,8 @@ class ProcessTree:
         self._processes: Dict[int, ProcessNode] = {}
         self._orphaned_pids: Set[int] = set()
 
-    def add_process(self, pid: int, ppid: Optional[int], name: str, path: Optional[str] = None, auto_fill_parents: bool = True) -> ProcessNode:
+    def add_process(self, pid: int, ppid: Optional[int], name: str, path: Optional[str] = None, auto_fill_parents: bool = True,
+                    is_creation: bool = False) -> ProcessNode:
         """Add or update a process in the tree
 
         Args:
@@ -147,9 +152,19 @@ class ProcessTree:
             name: Process name
             path: Process executable path
             auto_fill_parents: If True, automatically add missing parent processes from system
+            is_creation: True if the process was just started
         """
-        if pid in self._processes:
-            return self._processes[pid]
+        existing = self._processes.get(pid)
+        if existing:
+            if not self._is_reused_pid(existing, name, is_creation):
+                if existing.path is None:
+                    existing.path = path
+                return existing
+            # Windows gave the PID to a new process, which must not inherit the old one's score
+            LogManager.get().debug(
+                f"PID {pid} was reused: {existing.name} -> {name}", source="ProcessTree")
+            self.remove_process(pid)
+            self._orphaned_pids.discard(pid)
 
         node = ProcessNode(
             pid=pid,
@@ -182,6 +197,22 @@ class ProcessTree:
                 self._orphaned_pids.remove(orphan_pid)
 
         return node
+
+    @staticmethod
+    def _is_reused_pid(node: ProcessNode, name: str, is_creation: bool) -> bool:
+        """Check if an event comes from a newer process than the tracked one with the same PID"""
+        same_name = not name or not node.name or name.lower() == node.name.lower() \
+            or "unknown" in (name.lower(), node.name.lower())
+        if same_name and not is_creation:
+            return False
+
+        started = resolve_process_start_time(node.pid)
+        if started is not None:
+            # The tracked process was first seen before the current one existed
+            return started > node.creation_time + timedelta(seconds=1)
+
+        # The process already exited, so only the event itself can tell
+        return not same_name or not node.is_active
 
     def add_parent_chain(self, pid: int, max_depth: int = 10) -> None:
         """Recursively add parent processes up to root or max depth
@@ -819,6 +850,8 @@ class DetectionEngine(BaseTask, ABC):
         self.patterns = PATTERNS
         self.confidence_scoring = CONFIDENCE_SCORING
 
+        self._signature_checker = SignatureChecker()
+
         # Activity pattern tracking
         self._recent_activities: Dict[int, List[datetime]] = defaultdict(list)
 
@@ -947,8 +980,11 @@ class DetectionEngine(BaseTask, ABC):
                 pid=process_id,
                 ppid=ppid,
                 name=process_name,
-                path=process_path
+                path=process_path,
+                is_creation=(event.get_provider() == ProcessMonitor.task_name
+                             and activity == ProcessMonitor.ActivityTypes.PROCESS_CREATION)
             )
+            self._request_signature_check(process_node)
 
             # Update last activity time
             process_node.last_activity_time = datetime.now()
@@ -980,6 +1016,16 @@ class DetectionEngine(BaseTask, ABC):
 
         except Exception as e:
             LogManager.get().error(f"Error processing event: {e}", source=self.task_name)
+
+    def _request_signature_check(self, process_node: ProcessNode) -> None:
+        """Look up once, in the background, whether a process's executable is signed"""
+        if process_node.signature_requested or process_node.is_signed is not None or not process_node.path:
+            return
+
+        def store_result(signed: bool) -> None:
+            process_node.is_signed = signed
+
+        process_node.signature_requested = self._signature_checker.request(process_node.path, store_result)
 
     # ============================================================================
     # EVENT HANDLERS (by event type)
@@ -1018,6 +1064,9 @@ class DetectionEngine(BaseTask, ABC):
         elif activity == FilesystemMonitor.ActivityTypes.FILE_MODIFICATION:
             process_node.files_modified += 1
             process_node.file_write_timestamps.append(datetime.now())
+            _, ext = ntpath.splitext(details.get("file_path") or "")
+            if ext:
+                process_node.file_extensions_modified.add(ext.lower())
 
         elif activity == "FileRenameExtensionChange":
             process_node.files_renamed += 1
@@ -1241,7 +1290,7 @@ class DetectionEngine(BaseTask, ABC):
             self._propagate_score_to_ancestors(process_node, 20.0, "Child used Tor network")
 
         # Check for connections from unsigned/suspicious processes
-        if not process_node.is_signed and is_suspicious:
+        if process_node.is_signed is False and is_suspicious:
             process_node.suspicion_score += 10.0
             LogManager.get().warning(
                 f"Unsigned process with suspicious network activity: {process_node.name} (PID: {process_node.pid})",
@@ -1714,7 +1763,7 @@ class DetectionEngine(BaseTask, ABC):
                 'multiple_directories': True
             })
 
-        if await DetectionEngine._check_desktop_wallpaper_modification(process_node, now):
+        if await self._check_desktop_wallpaper_modification(process_node, now):
             self._add_rule_match(process_node, 'desktop_wallpaper_modification', {
                 'wallpaper_modified': True,
                 'high_risk_score': True
@@ -1832,7 +1881,7 @@ class DetectionEngine(BaseTask, ABC):
         """
         # Check if this process has unsigned children
         children = self.process_tree.get_children(process_node.pid)
-        unsigned_children = [c for c in children if not c.is_signed]
+        unsigned_children = [c for c in children if c.is_signed is False]
 
         if not unsigned_children:
             return False
@@ -1928,8 +1977,8 @@ class DetectionEngine(BaseTask, ABC):
 
         # Check the command line for net commands
         if process_node.command_line:
-            cmd = process_node.command_line.lower()
-            if any(pattern in cmd for pattern in ['net view', 'net use', 'net share']):
+            # Whole words only: "dotnet user-secrets" is not "net use"
+            if re.search(r'(?<![\w.])net1?(\.exe)?"?\s+(view|use|share)\b', process_node.command_line, re.IGNORECASE):
                 return True
 
         return False
@@ -1955,7 +2004,7 @@ class DetectionEngine(BaseTask, ABC):
             return True
 
         # Check if unsigned process with network activity
-        if not process_node.is_signed and len(process_node.external_ips_contacted) > 3:
+        if process_node.is_signed is False and len(process_node.external_ips_contacted) > 3:
             return True
 
         return False
@@ -2075,8 +2124,8 @@ class DetectionEngine(BaseTask, ABC):
             if remote_port in tor_ports:
                 return True
 
-        # Check for Tor executable
-        if process_node.name and 'tor' in process_node.name.lower():
+        # Check for Tor executable: "tor" as a separate word, so not monitor.exe or editor.exe
+        if process_node.name and re.search(r'(?<![a-z])tor(?![a-z])', process_node.name.lower()):
             return True
 
         return False
@@ -2090,20 +2139,23 @@ class DetectionEngine(BaseTask, ABC):
             return True
 
         # Check for ransom note patterns in file operations
-        ransom_patterns = self.patterns.ransom_note_patterns
+        encrypted_files = process_node.high_entropy_files >= self.thresholds.ransom_note_min_encrypted_files
+        patterns = [p for p in self.patterns.ransom_note_patterns
+                    if encrypted_files or p not in self.patterns.generic_ransom_note_patterns]
 
         for event in process_node.file_operations:
             payload = event.get_payload()
-            file_path = payload.get('details', {}).get('file_path', '').lower()
-
-            for pattern in ransom_patterns:
-                if pattern in file_path:
-                    return True
+            if payload.get('activity') != FilesystemMonitor.ActivityTypes.FILE_CREATION:
+                continue
+            file_name = ntpath.basename(payload.get('details', {}).get('file_path') or '')
+            if ntpath.splitext(file_name)[1].lower() not in self.patterns.ransom_note_extensions:
+                continue
+            if any(re.search(pattern, file_name, re.IGNORECASE) for pattern in patterns):
+                return True
 
         return False
 
-    @staticmethod
-    async def _check_desktop_wallpaper_modification(process_node: ProcessNode, now: datetime) -> bool:
+    async def _check_desktop_wallpaper_modification(self, process_node: ProcessNode, now: datetime) -> bool:
         """
         Detects unauthorized wallpaper changes (extortion tactic).
         Looks for: wallpaper registry or file modifications.
@@ -2114,7 +2166,8 @@ class DetectionEngine(BaseTask, ABC):
             target = payload.get('details', {}).get('target_object', '').lower()
 
             if 'wallpaper' in target or ('control panel' in target and 'desktop' in target):
-                return True
+                # People change their wallpaper too, so other suspicious behaviour is needed
+                return process_node.suspicion_score >= self.thresholds.wallpaper_min_suspicion_score
 
         return False
 
@@ -2177,8 +2230,8 @@ class DetectionEngine(BaseTask, ABC):
         if len(process_node.directories_accessed) > self.thresholds.directory_enumeration_threshold:
             return True
 
-        # Check for rapid file operations (reading file metadata)
-        if len(process_node.file_operations) > 100:
+        # Many file operations are normal for installers and build tools, so encrypted files are needed too
+        if len(process_node.file_operations) > 100 and process_node.high_entropy_files > 0:
             # Check if followed by write operations
             write_ops = sum(1 for e in process_node.file_operations
                           if 'modification' in e.get_payload().get('activity', '').lower() or
@@ -2218,7 +2271,7 @@ class DetectionEngine(BaseTask, ABC):
 
         # Check if it has unsigned children
         children = self.process_tree.get_children(process_node.pid)
-        unsigned_children = [c for c in children if not c.is_signed]
+        unsigned_children = [c for c in children if c.is_signed is False]
 
         return len(unsigned_children) > 0
 
@@ -2233,7 +2286,7 @@ class DetectionEngine(BaseTask, ABC):
             return False
 
         # Check if an unsigned process making connections
-        if not process_node.is_signed and len(process_node.external_ips_contacted) > 0:
+        if process_node.is_signed is False and len(process_node.external_ips_contacted) > 0:
             return True
 
         # Check for connections from unusual processes
@@ -2648,8 +2701,13 @@ class DetectionEngine(BaseTask, ABC):
 
         process_node.matched_rules.append(match)
 
+        # Each rule counts once per process
+        points = self.confidence_scoring.get_score(rule.confidence)
+        process_node.suspicion_score = max(
+            process_node.suspicion_score, min(process_node.suspicion_score + points, MAX_SUSPICION_SCORE))
+
         LogManager.get().warning(
-            f"Detection rule triggered: {rule.rule_name} for {process_node.name} (PID: {process_node.pid}) details: {details}",
+            f"Detection rule triggered: {rule.rule_name} for {process_node.name} (PID: {process_node.pid}) details: {details} (Score: +{points})",
             source=self.task_name
         )
 
@@ -2839,17 +2897,23 @@ class DetectionEngine(BaseTask, ABC):
         # Sort events by timestamp (newest first)
         related_events.sort(key=lambda x: x["timestamp"], reverse=True)
 
+        description = (f"Suspicious process detected: {process_node.name} (PID: {process_node.pid}) - "
+                       f"Score: {process_node.suspicion_score:.2f}")
+        if process_node.matched_rules:
+            description += f" - Rules: {', '.join(match.rule.rule_name for match in process_node.matched_rules)}"
+
         # Create an alert event with correct parameters
         alert_event = create_alert_event(
             alert_id=f"ALERT-{process_node.pid}-{datetime.now().timestamp()}",
             severity=process_node.threat_level,
-            description=f"Suspicious process detected: {process_node.name} (PID: {process_node.pid}) - Score: {process_node.suspicion_score:.2f}",
+            description=description,
             involved_process_name=process_node.name,
             involved_process_id=process_node.pid,
             involved_process_path=process_node.path,
             related_events=related_events,
             score=int(process_node.suspicion_score),
-            response_plan="ISOLATE" if process_node.threat_level == "Critical" else "MONITOR"
+            response_plan="ISOLATE" if process_node.threat_level == "Critical" else "MONITOR",
+            detection_details=alert_details
         )
 
         # Publish the raw alert to AlertHandler, which revises it and forwards it to the ALERT channel

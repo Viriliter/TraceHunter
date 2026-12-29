@@ -31,6 +31,7 @@ class AlertData:
     timestamp: datetime
     related_events: List[Dict] = field(default_factory=list)
     response_plan: Optional[str] = None
+    detection_details: Optional[Dict] = None
 
 
 class AlertHandler(BaseTask):
@@ -210,7 +211,8 @@ class AlertHandler(BaseTask):
             score=score,
             timestamp=datetime.now(),
             related_events=related_events,
-            response_plan=payload.get("response_plan")
+            response_plan=payload.get("response_plan"),
+            detection_details=payload.get("detection_details")
         )
 
     def _revise_alert_severity(self, alert: AlertData) -> None:
@@ -369,7 +371,8 @@ class AlertHandler(BaseTask):
                 involved_process_path=alert.process_path,
                 related_events=alert.related_events,
                 score=alert.score,
-                response_plan=alert.response_plan
+                response_plan=alert.response_plan,
+                detection_details=alert.detection_details
             )
 
             # Publish to ALERT channel for frontend consumption

@@ -24,6 +24,10 @@ from backend.core.process_whitelist import ProcessWhitelist
 class QuarantineManager:
     """Manages quarantine operations for suspicious files."""
 
+    # suspend_process and quarantine_file only log what they would do. Set this to False
+    # together with enabling the commented-out code in both.
+    TEST_MODE = True
+
     def __init__(self, quarantine_base_path: Optional[str] = None):
         """
         Initialize quarantine manager.
@@ -141,8 +145,9 @@ class QuarantineManager:
         - Resolve process metadata (name, path) using psutil when PID is provided
         - Best-effort suspends the process to limit harm
         - Quarantine the executable file (test mode unless quarantine_file is enabled)
-        - Best-effort terminates the process (force kill)
-        - Dismiss future events for the pid/path
+        - Dismiss future events for the pid/path, but only if both steps succeeded
+
+        In test mode nothing is done to the process or file, and the result says so.
 
         Returns:
             (result_dict, http_status_code)
@@ -177,6 +182,23 @@ class QuarantineManager:
             if not resolved_path:
                 return {"success": False, "error": "Executable path is required (provide path or a live pid)"}, 400
 
+            if self.TEST_MODE:
+                LogManager.get().warning(
+                    f"[TEST MODE] Would quarantine PID={resolved_pid}, path={resolved_path}",
+                    source="QuarantineManager"
+                )
+                return {
+                    "success": False,
+                    "test_mode": True,
+                    "message": "Quarantine is in test mode, so nothing was done. The process was not "
+                               "stopped, its file was not moved, and it is still being monitored.",
+                    "pid": resolved_pid,
+                    "process_name": resolved_name,
+                    "path": resolved_path,
+                    "suspended": False,
+                    "quarantined": False,
+                }, 200
+
             mitigator = ProcessMitigator()
 
             # Best-effort suspends first
@@ -193,30 +215,25 @@ class QuarantineManager:
             # Quarantine the executable file
             quarantined = self.quarantine_file(resolved_path, resolved_pid or 0, "Quarantine malicious executable")
 
-            # Dismiss future events for this pid/path
-            try:
-                if resolved_pid is not None:
-                    RedisStateManager.get().add_to_set("dismissed:pids", int(resolved_pid), channel="dismissed")
-                if resolved_path:
-                    normalized_path = str(resolved_path).lower()
-                    RedisStateManager.get().add_to_set("dismissed:paths", normalized_path, channel="dismissed")
+            success = suspended and quarantined
 
-                dismissed_snapshot = {
-                    "pids": list(RedisStateManager.get().get_set("dismissed:pids")),
-                    "paths": list(RedisStateManager.get().get_set("dismissed:paths"))
-                }
-            except Exception as e:
-                LogManager.get().error(f"Failed to dismiss process: {e}", source="QuarantineManager")
-                dismissed_snapshot = {"pids": [], "paths": []}
+            # Dismiss future events for this pid/path. If a step failed, the threat is still
+            # active and must stay visible.
+            if success:
+                try:
+                    RedisStateManager.get().add_to_set("dismissed:pids", resolved_pid, channel="dismissed")
+                    RedisStateManager.get().add_to_set(
+                        "dismissed:paths", str(resolved_path).lower(), channel="dismissed")
+                except Exception as e:
+                    LogManager.get().error(f"Failed to dismiss process: {e}", source="QuarantineManager")
 
             result = {
-                "success": suspended and quarantined,
+                "success": success,
                 "pid": resolved_pid,
                 "process_name": resolved_name,
                 "path": resolved_path,
                 "suspended": bool(suspended),
                 "quarantined": bool(quarantined),
-                "dismissed_snapshot": dismissed_snapshot,
             }
 
             LogManager.get().warning(

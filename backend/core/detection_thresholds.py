@@ -244,6 +244,20 @@ class DetectionPatterns:
         r'unlock_files',
     ])
 
+    # A ransom note is something the victim can open; restore_files.py is not one
+    ransom_note_extensions: Set[str] = field(default_factory=lambda: {
+        '', '.txt', '.html', '.htm', '.hta', '.rtf', '.url', '.bmp', '.png', '.jpg'
+    })
+
+    # Names that ordinary software uses too. They only count as a ransom note if the process also
+    # encrypted files (ransom_note_min_encrypted_files).
+    generic_ransom_note_patterns: Set[str] = field(default_factory=lambda: {
+        r'README\.txt',
+        r'README\.html',
+        r'.*_RECOVERY.*\.txt',
+        r'.*_HOW_TO.*\.txt',
+    })
+
     # ========================================================================
     # SYSTEM PROCESSES (for Process Identity Spoofing detection)
     # ========================================================================

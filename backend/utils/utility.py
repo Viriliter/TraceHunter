@@ -200,6 +200,13 @@ def resolve_ppid(pid: int) -> Optional[int]:
     except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
         return None
 
+def resolve_process_start_time(pid: int) -> Optional[datetime]:
+    """Resolve when the process currently using this PID started, or None if there is none"""
+    try:
+        return datetime.fromtimestamp(psutil.Process(pid).create_time())
+    except (psutil.Error, OSError, ValueError):
+        return None
+
 def calculate_file_hash(file_path: str, algorithm: HashAlgorithm) -> Optional[str]:
     """
     Calculate hash of a file using specified algorithm.
